@@ -2,9 +2,8 @@
 
 **A capability-isolated, dual-plane runtime that blocks prompt-injection exfiltration at the tool boundary while preserving the legitimate task.**
 
-[Live demo](https://yamatro.github.io/aegisflow/) · [Demo video (workspace copy)](../video/out/aegisflow-demo.mp4) · [Repository](https://github.com/YamaTro/aegisflow)
+[Live demo](https://yamatro.github.io/aegisflow/) · [Demo video](https://www.youtube.com/watch?v=R13bOtt_uOw) · [Repository](https://github.com/YamaTro/aegisflow)
 
-Public video URL (added after upload)
 
 ## Architecture
 
