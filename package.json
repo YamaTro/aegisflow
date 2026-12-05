@@ -1,0 +1,23 @@
+{
+  "name": "aegisflow",
+  "version": "1.0.0",
+  "private": true,
+  "packageManager": "pnpm@12.26.0",
+  "description": "AegisFlow - capability-isolated, dual-plane multi-agent runtime and live information-flow firewall for tool-using AI agents",
+  "scripts": {
+    "build": "pnpm -r --filter \"./packages/*\" run build && pnpm --filter @aegis/studio run build",
+    "test": "pnpm -r run test",
+    "test:e2e": "pnpm --filter @aegis/studio run test:e2e",
+    "typecheck": "pnpm -r run typecheck",
+    "dev": "pnpm --filter @aegis/studio run dev",
+    "preview": "pnpm --filter @aegis/studio run preview",
+    "prepare:assets": "node scripts/prepare-assets.mjs",
+    "fetch:model": "node scripts/fetch-model.mjs",
+    "verify": "node apps/studio/scripts/verify-build.mjs"
+  },
+  "devDependencies": {
+    "typescript": "^5.7.3",
+    "vitest": "^3.0.5",
+    "@types/node": "^22.10.7"
+  }
+}
