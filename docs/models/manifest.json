@@ -1,0 +1,10 @@
+{
+  "models": [
+    {
+      "id": "Xenova/all-MiniLM-L6-v2",
+      "local": true,
+      "file": "onnx/model_quantized.onnx"
+    }
+  ],
+  "note": "The quantised MiniLM encoder is vendored, the worker runs fully offline."
+}
