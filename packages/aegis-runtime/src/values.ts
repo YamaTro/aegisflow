@@ -1,5 +1,5 @@
-import type { Taint } from './types';
-import { nextId } from './ids';
+import type { Taint } from './types.js';
+import { nextId } from './ids.js';
 
 export interface TaintedValue {
   readonly id: string;

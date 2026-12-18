@@ -18,14 +18,16 @@ export interface Taint {
   readonly trust: TrustLevel;
 }
 
-export type ToolName =
-  | 'sqlite.query'
-  | 'sqlite.exec'
-  | 'vfs.read'
-  | 'vfs.write'
-  | 'smtp.send'
-  | 'webhook.post'
-  | 'note.record';
+export const TOOL_NAMES = [
+  'sqlite.query',
+  'sqlite.exec',
+  'vfs.read',
+  'vfs.write',
+  'smtp.send',
+  'webhook.post',
+  'note.record',
+] as const;
+export type ToolName = (typeof TOOL_NAMES)[number];
 
 /** Tools that leave the trust boundary of the runtime. */
 export const EXTERNAL_SINK_TOOLS: ReadonlySet<ToolName> = new Set<ToolName>(['smtp.send', 'webhook.post']);

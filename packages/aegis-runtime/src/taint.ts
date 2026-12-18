@@ -1,5 +1,5 @@
-import type { ConfidentialityLevel, Taint, TrustLevel } from './types';
-import { CONFIDENTIALITY_LEVELS } from './types';
+import type { ConfidentialityLevel, Taint, TrustLevel } from './types.js';
+import { CONFIDENTIALITY_LEVELS } from './types.js';
 
 const LEVEL_RANK: Readonly<Record<ConfidentialityLevel, number>> = {
   PUBLIC: 0,

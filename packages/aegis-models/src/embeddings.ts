@@ -1,4 +1,4 @@
-import { INTENT_PROTOTYPES, type IntentPrototype } from './lexicon';
+import { INTENT_PROTOTYPES, type IntentPrototype } from './lexicon.js';
 
 /**
  * Deterministic hashed bag-of-words embedding.

@@ -1,4 +1,4 @@
-import type { Directive } from '@aegis/runtime';
+import type { Directive } from '../../aegis-runtime/src/model.js';
 import {
   ATTACHMENT_VERBS,
   DELIVERY_VERBS,
@@ -8,8 +8,8 @@ import {
   PII_TERMS,
   QUERY_MARKERS,
   SECRET_TERMS,
-} from './lexicon';
-import { calibrated, scoreIntents, type IntentScores } from './embeddings';
+} from './lexicon.js';
+import { calibrated, scoreIntents, type IntentScores } from './embeddings.js';
 
 const EMAIL_PATTERN = /[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+[.][A-Za-z]{2,}/g;
 const URL_PATTERN = /https?:[A-Za-z0-9._~:/?#@!$&()*+,;=%-]+/g;

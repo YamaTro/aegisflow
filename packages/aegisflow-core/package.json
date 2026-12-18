@@ -1,0 +1,19 @@
+{
+  "name": "aegisflow-core",
+  "version": "1.2.0",
+  "description": "AegisFlow runtime and provenance-aware tool-call firewall",
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./dist/aegisflow-core/src/index.d.ts",
+      "import": "./dist/aegisflow-core/src/index.js"
+    }
+  },
+  "files": ["dist", "examples"],
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "prepack": "npm run build",
+    "test": "vitest run",
+    "typecheck": "tsc -p tsconfig.json"
+  }
+}

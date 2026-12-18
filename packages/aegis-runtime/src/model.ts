@@ -1,4 +1,4 @@
-import type { FieldSpec } from './plan';
+import type { FieldSpec } from './plan.js';
 
 export interface ExtractedField {
   readonly name: string;

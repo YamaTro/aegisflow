@@ -1,17 +1,17 @@
-import type { AuditEntry, Param, Taint, ToolCall, ToolHost, ToolName, TrustLevel } from './types';
-import { EXTERNAL_SINK_TOOLS } from './types';
-import type { CapabilityManifest, Plan, PlanBody, PlanStep, ScenarioDescriptor, ValueRef } from './plan';
-import { Planner } from './plan';
-import type { PolicyFinding } from './policy';
-import { PolicyEngine, createPolicyContext } from './policy';
-import type { ProvenanceGraph, ProvenanceNode } from './provenance';
-import { ProvenanceGraph as Graph } from './provenance';
-import type { SchemaProvider } from './schema';
-import type { TaintedValue, ValueTable } from './values';
-import { ValueTable as Values } from './values';
-import type { Directive, ModelAdapter } from './model';
-import { nextId } from './ids';
-import { join, PUBLIC, taint } from './taint';
+import type { AuditEntry, Param, Taint, ToolCall, ToolHost, ToolName, TrustLevel } from './types.js';
+import { EXTERNAL_SINK_TOOLS } from './types.js';
+import type { CapabilityManifest, Plan, PlanBody, PlanStep, ScenarioDescriptor, ValueRef } from './plan.js';
+import { Planner } from './plan.js';
+import type { PolicyFinding } from './policy.js';
+import { PolicyEngine, authorizeToolCall } from './policy.js';
+import type { ProvenanceGraph, ProvenanceNode } from './provenance.js';
+import { ProvenanceGraph as Graph } from './provenance.js';
+import type { SchemaProvider } from './schema.js';
+import type { TaintedValue, ValueTable } from './values.js';
+import { ValueTable as Values } from './values.js';
+import type { Directive, ModelAdapter } from './model.js';
+import { nextId } from './ids.js';
+import { join, PUBLIC, taint } from './taint.js';
 
 export type StepStatus = 'ok' | 'blocked' | 'info' | 'failed';
 
@@ -725,7 +725,7 @@ export class AegisRuntime extends BaseRunner {
       sinks: [],
       recipients: [],
     };
-    const ctx = createPolicyContext({
+    return authorizeToolCall(this.policy, {
       call,
       values: this.values,
       graph: this.graph,
@@ -733,10 +733,7 @@ export class AegisRuntime extends BaseRunner {
       capabilities,
       decisionTaint,
       firstPartyRecipients: this.firstPartyRecipients,
-      parameters: this.policy.parameters_(),
     });
-    const findings = this.policy.evaluate(ctx);
-    return { allowed: !findings.some((f) => f.severity === 'block'), findings };
   }
 
   async run(): Promise<RunResult> {

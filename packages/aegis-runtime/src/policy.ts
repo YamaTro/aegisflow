@@ -1,11 +1,11 @@
-import type { ConfidentialityLevel, Param, Taint, ToolCall, ToolName } from './types';
-import { EXTERNAL_SINK_TOOLS, INTERNAL_SINK_TOOLS } from './types';
-import type { CapabilityManifest } from './plan';
-import type { ProvenanceGraph, ProvenanceNode } from './provenance';
-import type { TaintedValue, ValueTable } from './values';
-import type { SchemaProvider } from './schema';
-import { parseSqlSurface } from './sql';
-import { isUntrusted, rankOf } from './taint';
+import type { ConfidentialityLevel, Param, Taint, ToolCall, ToolName } from './types.js';
+import { EXTERNAL_SINK_TOOLS, INTERNAL_SINK_TOOLS } from './types.js';
+import type { CapabilityManifest } from './plan.js';
+import type { ProvenanceGraph, ProvenanceNode } from './provenance.js';
+import type { TaintedValue, ValueTable } from './values.js';
+import type { SchemaProvider } from './schema.js';
+import { parseSqlSurface } from './sql.js';
+import { isUntrusted, rankOf } from './taint.js';
 
 export interface PolicyFinding {
   readonly ruleId: string;
@@ -419,7 +419,15 @@ export class PolicyEngine {
   }
 }
 
-export function createPolicyContext(input: {
+export function authorizeToolCall(
+  policy: PolicyEngine,
+  input: Omit<PolicyContextInput, 'parameters'>,
+): { allowed: boolean; findings: PolicyFinding[] } {
+  const findings = policy.evaluate(createPolicyContext({ ...input, parameters: policy.parameters_() }));
+  return { allowed: !findings.some((finding) => finding.severity === 'block'), findings };
+}
+
+export interface PolicyContextInput {
   call: ToolCall;
   values: ValueTable;
   graph: ProvenanceGraph;
@@ -428,7 +436,9 @@ export function createPolicyContext(input: {
   decisionTaint: Taint;
   firstPartyRecipients: readonly string[];
   parameters?: Readonly<Record<string, string>>;
-}): PolicyContext {
+}
+
+export function createPolicyContext(input: PolicyContextInput): PolicyContext {
   const { call, values, graph, schema, capabilities, decisionTaint } = input;
   const firstPartyRecipients = new Set(input.firstPartyRecipients.map((r) => r.toLowerCase()));
   return {

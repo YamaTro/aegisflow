@@ -1,5 +1,5 @@
-import type { ToolName, TrustLevel } from './types';
-import { nextId } from './ids';
+import type { ToolName, TrustLevel } from './types.js';
+import { nextId } from './ids.js';
 
 export interface FieldSpec {
   readonly name: string;

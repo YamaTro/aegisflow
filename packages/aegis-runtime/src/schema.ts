@@ -1,4 +1,4 @@
-import type { Taint } from './types';
+import type { Taint } from './types.js';
 
 export type ColumnType = 'id' | 'text' | 'email' | 'money' | 'date' | 'status' | 'secret';
 

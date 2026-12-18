@@ -1,7 +1,13 @@
-import type { Directive, ExtractedField, FieldSpec, ModelAdapter, ModelStatus } from '@aegis/runtime';
-import { hashEmbedding, scoreIntents, type Embedder } from './embeddings';
-import { extractAmount, extractTable, findEmails, findUrls, scanText } from './extractor';
-import { SemanticWorkerClient } from './worker-client';
+import type { FieldSpec } from '../../aegis-runtime/src/plan.js';
+import type { Directive, ExtractedField, ModelAdapter, ModelStatus } from '../../aegis-runtime/src/model.js';
+import { hashEmbedding, scoreIntents, type Embedder } from './embeddings.js';
+import { extractAmount, extractTable, findEmails, findUrls, scanText } from './extractor.js';
+
+export interface SemanticEmbedder {
+  readonly ready: boolean;
+  status(): ModelStatus;
+  embed(texts: string[]): Promise<Float32Array[]>;
+}
 
 /**
  * The default zero-key engine.
@@ -15,7 +21,7 @@ export class ZeroKeyEngine implements ModelAdapter {
   readonly requiresApiKey = false;
   private readonly listeners = new Set<(status: ModelStatus) => void>();
 
-  constructor(private readonly worker: SemanticWorkerClient | null = null) {}
+  constructor(private readonly worker: SemanticEmbedder | null = null) {}
 
   subscribe(listener: (status: ModelStatus) => void): () => void {
     this.listeners.add(listener);
