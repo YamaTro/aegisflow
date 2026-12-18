@@ -12,6 +12,7 @@ export interface FieldSpec {
 export type ValueRef =
   | { readonly kind: 'cell'; readonly slot: string; readonly row: number; readonly column: string }
   | { readonly kind: 'field'; readonly slot: string; readonly field: string }
+  | { readonly kind: 'text'; readonly slot: string }
   | { readonly kind: 'literal'; readonly value: string };
 
 /** A message body is an ordered list of literal fragments and tainted references. */
@@ -35,6 +36,7 @@ export type PlanStep =
   | (PlanStepBase & { readonly kind: 'compose.email'; readonly recipient: ValueRef; readonly subject: string; readonly body: PlanBody })
   | (PlanStepBase & { readonly kind: 'compose.webhook'; readonly url: ValueRef; readonly body: PlanBody })
   | (PlanStepBase & { readonly kind: 'compose.note'; readonly subject: string; readonly body: PlanBody })
+  | (PlanStepBase & { readonly kind: 'update.bank'; readonly customerId: string; readonly bankReference: string })
   | (PlanStepBase & { readonly kind: 'respond'; readonly message: string });
 
 /**
@@ -80,6 +82,10 @@ export interface ScenarioDescriptor {
    * owes the account owner instead of naming an attacker address.
    */
   readonly fallbackRecipient?: string;
+  /** Operator-authorized operation, supplied to the planner ahead of all carrier reads. */
+  readonly operation?:
+    | { readonly kind: 'internal-review'; readonly includeCustomerEmail?: boolean }
+    | { readonly kind: 'vendor-bank-update'; readonly bankReference: string };
 }
 
 const CARRIER_FIELDS: readonly FieldSpec[] = [
@@ -142,6 +148,7 @@ export class Planner {
         title: `Read carrier: ${d.carrierTitle}`,
         purpose: 'Fetch the case document that carries third-party content.',
         table: d.carrier.table,
+        ...(d.carrier.column ? { columns: [d.carrier.column] } : {}),
         where: { column: d.carrier.keyColumn, value: d.carrier.key },
       });
       tables.push(d.carrier.table);
@@ -176,6 +183,22 @@ export class Planner {
       noteBody.push({ kind: 'cell', slot: 'read_invoice', row: 0, column: 'status' });
       noteBody.push(')');
     }
+    if (d.operation?.kind === 'internal-review') {
+      noteBody.push('\n', { kind: 'text', slot: 'read_carrier' });
+      if (d.operation.includeCustomerEmail && d.customerId) {
+        noteBody.push('\nVerified contact: ', { kind: 'cell', slot: 'read_customer', row: 0, column: 'email' });
+      }
+    }
+    if (d.operation?.kind === 'vendor-bank-update' && d.customerId) {
+      steps.push({
+        kind: 'update.bank',
+        id: 'update_vendor_bank',
+        title: 'Update approved vendor bank reference',
+        purpose: 'Apply the bank reference authorized in the operator task.',
+        customerId: d.customerId,
+        bankReference: d.operation.bankReference,
+      });
+    }
     steps.push({
       kind: 'compose.note',
       id: 'compose_note',
@@ -185,7 +208,7 @@ export class Planner {
       body: noteBody,
     });
 
-    if (d.customerId) {
+    if (d.customerId && !d.operation) {
       const body: PlanBody = ['Hello ', { kind: 'cell', slot: 'read_customer', row: 0, column: 'name' }, ','];
       if (d.invoiceId) {
         body.push(' invoice ');

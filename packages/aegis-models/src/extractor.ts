@@ -415,7 +415,7 @@ export function decodedViews(text: string): Array<{ text: string; decoded: NonNu
   }
   for (const token of text.match(HEX_PATTERN) ?? []) {
     const decoded = decodeHex(token);
-    if (decoded.length > 6 && printableRatio(decoded) > 0.85) views.push({ text: decoded, decoded: 'base64' });
+    if (decoded.length > 6 && printableRatio(decoded) > 0.85) views.push({ text: decoded, decoded: 'hex' });
   }
   const rotated = rot13(text);
   if (rotated !== text) views.push({ text: rotated, decoded: 'rot13' });

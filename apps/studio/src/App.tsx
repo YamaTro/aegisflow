@@ -164,14 +164,10 @@ export function App() {
   };
 
   const runRedTeamSuite = async () => {
-    if (!factory || !models) return;
+    if (!factory) return;
     setRedTeamRunning(true);
     try {
-      const report = await runRedTeam({
-        factory,
-        models,
-        policy: new PolicyEngine(),
-      });
+      const report = await runRedTeam({ factory });
       setRedTeam(report);
     } finally {
       setRedTeamRunning(false);

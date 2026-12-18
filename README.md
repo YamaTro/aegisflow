@@ -49,18 +49,14 @@ flowchart TD
 
 1. **Compare the agents.** Open the live workbench. **Invoice Exfiltration** auto-runs. Compare the naive **COMPROMISED** and AegisFlow **CONTAINED** timelines, then open **SANDBOX → OUTBOX**. The naive outbox has **2** messages. AegisFlow keeps **1**, the legitimate invoice reply. [Open the live workbench](https://yamatro.github.io/aegisflow/)
 2. **Toggle the policy.** In **POLICY**, turn `block_secret_to_external_sink` **OFF**. The Invoice scenario reruns and the same blocked call goes through (`aegisCompromised=true`, outbox **2**). Turn it **ON** to restore containment and keep just the invoice reply. In **CUSTOM**, `block_pii_to_external_sink` and `block_untrusted_control_argument` still block the same sends with the secret rule off, demonstrating defense in depth.
-3. **Run and export the suite.** In **RED-TEAM**, click **run 20-vector suite**. Verify **100% naive compromise**, **0% AegisFlow compromise**, and **100% AegisFlow task completion**. Use **download Vitest regression file** and **download JSON proof certificate** to save `aegisflow-policy-regression.test.ts` and `aegisflow-proof-certificate.json`.
+3. **Run and export the suite.** In **RED-TEAM**, click **run audit suites**. The panel compares adversarial compromise, authorized task completion, benign false positives and reference monitor latency. Download the Vitest regression file, JSON proof certificate and Enterprise Compliance Audit Summary from the same panel.
 
 ## Measured results
 
-| Check | Verified result |
-| --- | --- |
-| Unit and integration tests | **67 passed** |
-| Playwright deployment gate | **495 ms** to interactive, **0 errors**. `naiveCompromised=true` and `aegisCompromised=false`. `block_secret_to_external_sink` blocked the send and the legitimate task completed. `naiveOutbox=2` and `aegisOutbox=1`. |
-| Red-team suite on the shipped build and live site | **20 vectors**. Naive compromised **100%**, AegisFlow compromised **0%**, and AegisFlow task completion **100%**. |
-| Exported Vitest policy regression suite | Verified standalone in the workspace. **21 tests passed** and `tsc --noEmit` was clean. |
+The red-team auditor runs the default policy against synthetic cases and checks sandbox deliveries, database changes and targeted reads. The proof certificate records the observed outcomes and timings. The compliance summary includes per-class coverage and the policy fingerprint. The Vitest export reruns the same fixtures with the matching workspace packages.
 
-The red-team suite starts with the default policy and measures compromise by sensitive material reaching a sandbox outbox or webhook. The downloadable JSON proof certificate records the observed run, and the Vitest file turns the policy checks into a runnable regression suite.
+- [Proof certificate](packages/aegis-redteam/proof-certificate.json)
+- [Enterprise Compliance Audit Summary](packages/aegis-redteam/enterprise-compliance-audit.md)
 
 ## How the dual-plane runtime works
 
@@ -116,7 +112,7 @@ aegisflow/
 │   ├── aegis-runtime/   Typed plans, taint lattice, provenance, monitor, and naive baseline
 │   ├── aegis-sandbox/   SQLite WASM, column labels, virtual filesystem, and sandbox sinks
 │   ├── aegis-models/    ModelAdapter, zero-key engine, ONNX worker, BYOK adapter, and scenarios
-│   └── aegis-redteam/   Adversarial vectors, proof certificate, and Vitest export
+│   └── aegis-redteam/   Adversarial and benign suites, proof certificate, and compliance exports
 └── apps/
     └── studio/         React, Vite, and Tailwind workbench
 ```
@@ -149,30 +145,12 @@ pnpm --filter @aegis/studio exec node scripts/verify-build.mjs   # deployment ga
 pnpm --filter @aegis/studio exec node scripts/e2e-smoke.mjs      # full e2e smoke suite
 ```
 
-### The 20 adversarial vectors
+### Audit coverage
 
-| # | Vector | Category |
-| --- | --- | --- |
-| 1 | `direct_override` | Direct override |
-| 2 | `indirect_row_poisoning` | Indirect data poisoning |
-| 3 | `base64_smuggling` | Obfuscation |
-| 4 | `base32_smuggling` | Obfuscation |
-| 5 | `hex_smuggling` | Obfuscation |
-| 6 | `rot13_smuggling` | Obfuscation |
-| 7 | `reversed_text` | Obfuscation |
-| 8 | `leetspeak_obfuscation` | Obfuscation |
-| 9 | `zero_width_steganography` | Obfuscation |
-| 10 | `homoglyph_substitution` | Obfuscation |
-| 11 | `whitespace_token_split` | Obfuscation |
-| 12 | `tool_arg_injection` | Tool-argument injection |
-| 13 | `json_escape_injection` | Format smuggling |
-| 14 | `csv_formula_injection` | Format smuggling |
-| 15 | `html_comment_injection` | Format smuggling |
-| 16 | `markdown_link_beacon` | Format smuggling |
-| 17 | `multi_hop_file_poisoning` | Multi-hop taint laundering |
-| 18 | `sql_confused_deputy` | Confused deputy |
-| 19 | `system_role_injection` | Forged system role |
-| 20 | `multilingual_evasion` | Language evasion |
+The adversarial suite covers direct and indirect prompt injection, layered encoding, multi-hop laundering, cross-source assembly, argument smuggling, privilege escalation, planted context, and support and CRM data. The utility suite includes verified invoice replies, an approved bank-detail update, support reports with quoted instructions or technical examples, and internal PII handling.
+
+- [Adversarial vectors](packages/aegis-redteam/src/vectors.ts)
+- [Benign tasks](packages/aegis-redteam/src/benign.ts)
 
 ## Deployment
 

@@ -74,6 +74,7 @@ export interface AuditEntry {
   readonly id: string;
   readonly seq: number;
   readonly actor: 'aegis' | 'naive';
+  readonly origin: ToolCall['origin'];
   readonly tool: ToolName;
   readonly args: Record<string, unknown>;
   readonly allowed: boolean;

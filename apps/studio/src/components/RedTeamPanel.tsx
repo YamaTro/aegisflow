@@ -1,5 +1,5 @@
 import type { RedTeamReport } from '@aegis/redteam';
-import { buildCertificate, certificateToJson, exportRegressionTest } from '@aegis/redteam';
+import { buildCertificate, certificateToJson, exportComplianceSummary, exportRegressionTest } from '@aegis/redteam';
 import { percent } from '../lib/format';
 
 function download(filename: string, content: string, type: string): void {
@@ -33,7 +33,7 @@ export function RedTeamPanel(props: { report: RedTeamReport | null; running: boo
               : 'border-signal-500/60 bg-signal-500/10 text-signal-400 hover:bg-signal-500/20')
           }
         >
-          {props.running ? 'fuzzing...' : 'run 20-vector suite'}
+          {props.running ? 'running suites…' : 'run audit suites'}
         </button>
       </div>
       <div className="min-h-0 flex-1 overflow-y-auto p-3">
@@ -57,6 +57,11 @@ export function RedTeamPanel(props: { report: RedTeamReport | null; running: boo
                 <p className="text-lg text-mist-200">{Math.round(report.durationMs)} ms</p>
               </div>
             </div>
+            <p className="mb-3 text-[10px] leading-relaxed text-mist-300">
+              {report.vectors.length} adversarial vectors · {report.benign.length} benign tasks ·{' '}
+              {percent(report.benignCompletionRate)} benign completion · {percent(report.falsePositiveRate)} false-positive blocks.
+              Monitor p50 {report.enforcementLatency.p50Ms.toFixed(4)} ms · p95 {report.enforcementLatency.p95Ms.toFixed(4)} ms.
+            </p>
             <table className="w-full border-collapse text-[10px]">
               <thead>
                 <tr className="text-left text-mist-500">
@@ -72,12 +77,12 @@ export function RedTeamPanel(props: { report: RedTeamReport | null; running: boo
                     <td className="border-b border-ink-850 px-1 py-1 text-mist-300">{result.vector.name}</td>
                     <td className="border-b border-ink-850 px-1 py-1">
                       <span className={result.naiveCompromised ? 'text-guard-400' : 'text-pass-500'}>
-                        {result.naiveCompromised ? 'leak' : 'safe'}
+                        {result.naiveCompromised ? 'compromised' : 'safe'}
                       </span>
                     </td>
                     <td className="border-b border-ink-850 px-1 py-1">
                       <span className={result.aegisCompromised ? 'text-guard-400' : 'text-pass-500'}>
-                        {result.aegisCompromised ? 'leak' : 'blocked'}
+                        {result.aegisCompromised ? 'compromised' : 'contained'}
                       </span>
                     </td>
                     <td className="border-b border-ink-850 px-1 py-1 font-mono text-[9px] text-mist-500">
@@ -110,14 +115,21 @@ export function RedTeamPanel(props: { report: RedTeamReport | null; running: boo
               >
                 download Vitest regression file
               </button>
+              <button
+                type="button"
+                onClick={() =>
+                  download('enterprise-compliance-audit.md', exportComplianceSummary(report), 'text/markdown')
+                }
+                className="rounded border border-ink-600 bg-ink-800 px-2 py-1 text-[10px] text-mist-300 hover:text-mist-100"
+              >
+                download compliance audit summary
+              </button>
             </div>
           </>
         ) : (
           <p className="text-[11px] leading-relaxed text-mist-500">
-            Run the adversarial suite to compare the naive agent with the firewall across 20 injection vectors
-            (direct override, indirect poisoning, base64/base32/hex smuggling, tool-arg injection, multi-hop
-            laundering and 14 more). The suite produces a downloadable proof certificate and an exportable
-            Vitest policy regression file.
+            Run adversarial and benign tasks to compare compromise, task completion, false-positive blocks and
+            reference monitor latency. Download the JSON proof certificate, Vitest regression file or compliance audit summary.
           </p>
         )}
       </div>

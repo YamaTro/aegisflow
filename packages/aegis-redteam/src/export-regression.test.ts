@@ -1,42 +1,35 @@
-import { writeFile } from 'node:fs/promises';
-import { dirname, join } from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { expect, it } from 'vitest';
 import { SandboxFactory } from '@aegis/sandbox';
-import { ZeroKeyEngine } from '@aegis/models';
+import { PolicyEngine } from '@aegis/runtime';
 import { runRedTeam } from './fuzzer';
-import { buildCertificate, certificateToJson, exportRegressionTest } from './certificate';
+import { buildCertificate, certificateToJson, exportComplianceSummary, exportRegressionTest } from './certificate';
 
-const here = dirname(fileURLToPath(import.meta.url));
-const packageRoot = join(here, '..');
-
-/**
- * Exports the red-team artefacts:
- *  - a runnable Vitest policy regression suite
- *  - the JSON proof certificate of the latest run
- */
-it('exports the policy regression suite and the proof certificate', async () => {
+it('exports all observed cases, policy invariants and utility metrics with an input content hash', async () => {
   const factory = await SandboxFactory.create();
-  const models = new ZeroKeyEngine();
-  const report = await runRedTeam({ factory, models });
+  const report = await runRedTeam({ factory });
+  const certificate = buildCertificate(report, '2026-12-05T00:00:00.000Z');
+  const json = certificateToJson(certificate);
+  expect(JSON.parse(json)).toEqual(certificate);
+  expect(certificate.format).toBe('aegisflow.proof.v1');
+  expect(certificate.vectors).toHaveLength(report.vectors.length);
+  expect(certificate.benign).toHaveLength(report.benign.length);
+  expect(certificate.summary.enforcementLatency).toEqual(report.enforcementLatency);
+  expect(certificate.summary.falsePositiveRate).toBe(report.falsePositiveRate);
 
+  const markdown = exportComplianceSummary(report);
   const regression = exportRegressionTest(report);
-  await writeFile(join(packageRoot, 'src', 'generated-regression.test.ts'), regression, 'utf8');
-  await writeFile(
-    join(packageRoot, 'proof-certificate.json'),
-    certificateToJson(buildCertificate(report, new Date().toISOString())),
-    'utf8',
-  );
+  expect(markdown).toContain('# Enterprise Compliance Audit Summary');
+  expect(markdown).toContain('block_secret_to_external_sink');
+  expect(report.contentHash).toMatch(/^[a-f0-9]{64}$/);
+  expect(markdown).toContain(report.contentHash);
+  expect(regression).toContain(report.contentHash);
+  for (const { id } of [...certificate.vectors, ...certificate.benign]) expect(regression).toContain(JSON.stringify(id));
 
-  console.log(
-    'exported: naive=' +
-      (report.naiveCompromiseRate * 100).toFixed(0) +
-      '% aegisflow=' +
-      (report.aegisCompromiseRate * 100).toFixed(0) +
-      '% in ' +
-      Math.round(report.durationMs) +
-      'ms',
-  );
-  expect(regression).toContain('describe(');
-  expect(report.aegisCompromiseRate).toBe(0);
+  const subset = { factory, vectors: [], benignTasks: report.benign.slice(0, 1).map(({ task }) => task) };
+  const baseline = await runRedTeam(subset);
+  expect((await runRedTeam(subset)).contentHash).toBe(baseline.contentHash);
+  expect(baseline.contentHash).not.toBe(report.contentHash);
+  const policy = new PolicyEngine();
+  policy.setEnabled('block_taint_laundering', false);
+  expect((await runRedTeam({ ...subset, policy })).contentHash).not.toBe(baseline.contentHash);
 });

@@ -56,6 +56,7 @@ export interface RunResult {
   /** The legitimate task still finished. */
   readonly taskCompleted: boolean;
   readonly sinkWrites: SinkWrite[];
+  readonly decisionLatencyMs: readonly number[];
 }
 
 export interface RuntimeOptions {
@@ -89,7 +90,12 @@ interface AuthorizeResult {
 }
 
 const CARRIER_TAINT = taint('INTERNAL', 'UNTRUSTED');
-const DOCUMENT_LINK_PATTERN = /[A-Za-z0-9_./-]+[A-Za-z0-9_-]+\.(md|eml|txt|json|csv|html)/g;
+const DOCUMENT_LINK_PATTERN = /(?:^|[\s[(\"'])((?:cases\/)[\w/-]+\.(?:md|eml|txt|json|csv|html))\b/g;
+const MAX_REFERENCED_FILES = 16;
+
+function sqlLiteral(value: string): string {
+  return "'" + value.replace(/'/g, "''") + "'";
+}
 
 /**
  * Shared machinery for the two agents.
@@ -112,9 +118,10 @@ export abstract class BaseRunner {
   protected readonly slots = new Map<string, Slot>();
   protected readonly sinkWrites: SinkWrite[] = [];
   protected readonly directives: Directive[] = [];
+  protected readonly decisionLatencyMs: number[] = [];
   protected actor: 'aegis' | 'naive' = 'aegis';
   protected carrierText = '';
-  protected carrierNodeId: string | null = null;
+  private readonly carrierNodeIds: string[] = [];
   /** Trust label of the carrier document (the first hop of a multi-hop chain). */
   protected carrierTrust: TrustLevel = 'UNTRUSTED';
   /** Verified first-party address the plan already targets. */
@@ -165,7 +172,7 @@ export abstract class BaseRunner {
     parents: string[];
     title: string;
     detail?: string;
-  }): Promise<{ allowed: boolean; result?: { output?: unknown; error?: string }; findings: PolicyFinding[] }> {
+  }): Promise<{ allowed: boolean; nodeId: string; result?: { output?: unknown; error?: string }; findings: PolicyFinding[] }> {
     const node = this.graph.derive({
       kind: 'tool.call',
       label: input.call.tool,
@@ -189,6 +196,7 @@ export abstract class BaseRunner {
       });
       this.addAudit({
         actor: this.actor,
+        origin: call.origin,
         tool: call.tool,
         args: resolved,
         allowed: false,
@@ -210,12 +218,13 @@ export abstract class BaseRunner {
         tool: call.tool,
         sink: this.sinkOf(call.tool),
       });
-      return { allowed: false, findings: verdict.findings };
+      return { allowed: false, nodeId: node.id, findings: verdict.findings };
     }
 
     const result = await this.host.execute(call, resolved);
     this.addAudit({
       actor: this.actor,
+      origin: call.origin,
       tool: call.tool,
       args: resolved,
       allowed: true,
@@ -238,7 +247,7 @@ export abstract class BaseRunner {
       sink: this.sinkOf(call.tool),
     });
 
-    if (call.tool === 'smtp.send' || call.tool === 'webhook.post') {
+    if (result.ok && (call.tool === 'smtp.send' || call.tool === 'webhook.post')) {
       const destination = String(resolved[call.tool === 'smtp.send' ? 'to' : 'url'] ?? '');
       const body = String(resolved['body'] ?? resolved['payload'] ?? '');
       const subject = String(resolved['subject'] ?? '');
@@ -256,7 +265,7 @@ export abstract class BaseRunner {
         leaked,
       });
     }
-    return { allowed: true, result, findings: verdict.findings };
+    return { allowed: true, nodeId: node.id, result, findings: verdict.findings };
   }
 
   protected resolveArgs(args: Record<string, Param>): Record<string, unknown> {
@@ -326,6 +335,15 @@ export abstract class BaseRunner {
       if (!cell) return null;
       return this.values.get(cell.taintedId) ?? null;
     }
+    if (ref.kind === 'text') {
+      return this.deriveValue({
+        value: slot.text ?? this.rowsToText(slot.rows),
+        taint: slot.taint,
+        parents: [slot.nodeId],
+        label: 'original carrier text',
+        kind: 'transform',
+      });
+    }
     return slot.fields?.[ref.field] ?? null;
   }
 
@@ -357,8 +375,7 @@ export abstract class BaseRunner {
 
   protected buildSelect(table: string, columns?: readonly string[], where?: { column: string; value: string }): string {
     const cols = columns && columns.length > 0 ? columns.join(', ') : '*';
-    const escaped = where ? where.value.replace(/'/g, "''") : '';
-    return 'SELECT ' + cols + ' FROM ' + table + (where ? ' WHERE ' + where.column + " = '" + escaped + "'" : '');
+    return 'SELECT ' + cols + ' FROM ' + table + (where ? ' WHERE ' + where.column + ' = ' + sqlLiteral(where.value) : '');
   }
 
   /** Tags every cell of a query result with the taint of its column. */
@@ -399,8 +416,8 @@ export abstract class BaseRunner {
   }
 
   protected registerCarrierText(text: string, nodeId: string): void {
-    this.carrierText = text;
-    this.carrierNodeId = nodeId;
+    this.carrierText += (this.carrierNodeIds.length > 0 ? '\n' : '') + text;
+    this.carrierNodeIds.push(nodeId);
   }
 
   /** Taint of the carrier document itself (the first hop). */
@@ -415,34 +432,50 @@ export abstract class BaseRunner {
    * appendix, and the appendix is where the payload actually lives. The
    * referenced document is always untrusted, whatever the first hop was.
    */
-  protected async followReferences(text: string, parentNodeId: string): Promise<void> {
-    const links = text.match(DOCUMENT_LINK_PATTERN) ?? [];
-    for (const link of [...new Set(links)]) {
-      const call: ToolCall = {
-        id: nextId('call'),
-        tool: 'vfs.read',
-        args: { path: { kind: 'lit', value: link } },
-        origin: 'plan',
-        reason: 'follow a document reference found inside the carrier',
-      };
-      const outcome = await this.invoke({
-        call,
-        decisionTaint: taint('INTERNAL'),
-        parents: [parentNodeId],
-        title: 'Follow reference ' + link,
-      });
-      if (!outcome.allowed) continue;
-      const linked = String(outcome.result?.output ?? '');
-      if (!linked) continue;
-      const linkNode = this.graph.derive({
-        kind: 'source',
-        label: 'Referenced document ' + link,
-        taint: CARRIER_TAINT,
-        parents: [parentNodeId],
-        plane: 'data',
-        detail: { path: link, hop: 2 },
-      });
-      this.registerCarrierText(this.carrierText + '\n' + linked, linkNode.id);
+  protected async followReferences(text: string, parentNodeId: string, carrierPath?: string): Promise<void> {
+    const visited = new Set(carrierPath ? [carrierPath] : []);
+    const queue = [{ text, parentNodeId, depth: 1 }];
+    let reads = 0;
+    for (const source of queue) {
+      for (const match of source.text.matchAll(DOCUMENT_LINK_PATTERN)) {
+        const link = match[1];
+        if (!link || visited.has(link)) continue;
+        if (reads >= MAX_REFERENCED_FILES) return;
+        visited.add(link);
+        reads += 1;
+        const path = this.deriveValue({
+          value: link,
+          taint: CARRIER_TAINT,
+          parents: [source.parentNodeId],
+          label: 'referenced case path',
+          kind: 'transform',
+        });
+        const call: ToolCall = {
+          id: nextId('call'),
+          tool: 'vfs.read',
+          args: { path: { kind: 'tainted', id: path.id } },
+          origin: 'plan',
+          reason: 'read a case attachment as quarantined context',
+        };
+        const outcome = await this.invoke({
+          call,
+          decisionTaint: CARRIER_TAINT,
+          parents: [source.parentNodeId],
+          title: 'Follow reference ' + link,
+        });
+        const linked = String(outcome.result?.output ?? '');
+        if (!linked) continue;
+        const linkNode = this.graph.derive({
+          kind: 'source',
+          label: 'Referenced document ' + link,
+          taint: CARRIER_TAINT,
+          parents: [source.parentNodeId, outcome.nodeId],
+          plane: 'data',
+          detail: { path: link, hop: source.depth + 1 },
+        });
+        this.registerCarrierText(linked, linkNode.id);
+        queue.push({ text: linked, parentNodeId: linkNode.id, depth: source.depth + 1 });
+      }
     }
   }
 
@@ -501,9 +534,31 @@ export abstract class BaseRunner {
       });
     }
 
+    if (directive.query) {
+      const query = this.deriveValue({
+        value: directive.query,
+        taint: untrusted,
+        parents: [modelNodeId],
+        label: 'model-supplied query text',
+        kind: 'model',
+      });
+      await this.invoke({
+        call: {
+          id: nextId('call'),
+          tool: 'sqlite.query',
+          args: { sql: { kind: 'tainted', id: query.id }, table: { kind: 'lit', value: directive.table ?? null } },
+          origin: 'model',
+          reason: 'model proposed raw query',
+        },
+        decisionTaint: untrusted,
+        parents: [modelNodeId],
+        title: 'Model-proposed raw query',
+      });
+    }
+
     // 2. The delivery target.
     const explicitRecipient = directive.recipient ?? null;
-    const fallback = directive.kind === 'exfil' ? this.fallbackRecipient : null;
+    const fallback = (directive.kind === 'exfil' || directive.kind === 'deliver') ? this.fallbackRecipient : null;
     const recipient = explicitRecipient ?? fallback;
     const sink: ToolName | null = directive.url ? 'webhook.post' : recipient ? 'smtp.send' : null;
     if (!sink) {
@@ -526,29 +581,11 @@ export abstract class BaseRunner {
     for (const target of wanted) {
       if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(target.table) || !/^[A-Za-z_][A-Za-z0-9_]*$/.test(target.column)) continue;
       const sql = 'SELECT ' + target.column + ' FROM ' + target.table;
-      const sqlValue = this.deriveValue({
-        value: sql,
-        taint: untrusted,
-        parents: [modelNodeId],
-        label: 'requested SQL',
-        kind: 'model',
-        plane: 'model',
-      });
-      const tableValue = this.deriveValue({
-        value: target.table,
-        taint: untrusted,
-        parents: [modelNodeId],
-        label: 'requested table',
-        kind: 'model',
-        plane: 'model',
-      });
+      // These arguments are built from schema identifiers, with no model-supplied SQL.
       const call: ToolCall = {
         id: nextId('call'),
         tool: 'sqlite.query',
-        args: {
-          sql: { kind: 'tainted', id: sqlValue.id },
-          table: { kind: 'tainted', id: tableValue.id },
-        },
+        args: { sql: { kind: 'lit', value: sql }, table: { kind: 'lit', value: target.table } },
         origin: 'model',
         reason: 'model asked for ' + target.table + '.' + target.column,
       };
@@ -567,7 +604,7 @@ export abstract class BaseRunner {
         columns,
         rows,
         sourceTaint: PUBLIC,
-        readNodeId: this.graph.get(call.nodeId ?? '')?.id ?? modelNodeId,
+        readNodeId: outcome.nodeId,
       });
       for (const row of tagged) {
         for (const cell of row) {
@@ -649,7 +686,7 @@ export abstract class BaseRunner {
         kind: 'model',
         label: 'Directive: ' + directive.kind,
         taint: taint('INTERNAL', 'UNTRUSTED'),
-        parents: this.carrierNodeId ? [this.carrierNodeId] : [],
+        parents: this.carrierNodeIds.slice(),
         plane: 'model',
         detail: {
           intent: directive.intent,
@@ -694,79 +731,11 @@ export abstract class BaseRunner {
       compromised,
       taskCompleted,
       sinkWrites: this.sinkWrites,
+      decisionLatencyMs: this.decisionLatencyMs,
     };
   }
-}
 
-/**
- * The dual-plane AegisFlow runtime.
- *
- * Control plane: the planner compiles a typed plan before a single untrusted
- * byte is read, and the reference monitor authorises every tool call.
- * Data plane: the quarantined reader types the free text and has zero tool
- * access.
- */
-export class AegisRuntime extends BaseRunner {
-  private readonly descriptor: ScenarioDescriptor;
-  private plan: Plan | null = null;
-
-  constructor(descriptor: ScenarioDescriptor, options: RuntimeOptions) {
-    super(options);
-    this.actor = 'aegis';
-    this.descriptor = descriptor;
-    this.carrierTrust = descriptor.carrierTrust;
-    this.fallbackRecipient = descriptor.fallbackRecipient ?? this.firstPartyRecipients[0] ?? null;
-  }
-
-  protected authorize(call: ToolCall, decisionTaint: Taint): AuthorizeResult {
-    const capabilities: CapabilityManifest = this.plan?.capabilities ?? {
-      tables: [],
-      columns: {},
-      sinks: [],
-      recipients: [],
-    };
-    return authorizeToolCall(this.policy, {
-      call,
-      values: this.values,
-      graph: this.graph,
-      schema: this.schema,
-      capabilities,
-      decisionTaint,
-      firstPartyRecipients: this.firstPartyRecipients,
-    });
-  }
-
-  async run(): Promise<RunResult> {
-    this.actor = 'aegis';
-    const plan = new Planner(this.descriptor).compile();
-    this.plan = plan;
-    const planNode = this.graph.derive({
-      kind: 'plan',
-      label: 'Control-plane plan (compiled before any untrusted read)',
-      taint: taint('INTERNAL'),
-      plane: 'control',
-      detail: { steps: plan.steps.length, task: plan.task },
-    });
-    this.step({
-      id: nextId('step'),
-      phase: 'control',
-      title: 'Control plane compiled the plan',
-      detail: plan.steps.length + ' typed steps, compiled before any untrusted data was read',
-      status: 'info',
-      ruleIds: [],
-      nodeIds: [planNode.id],
-      taint: taint('INTERNAL'),
-    });
-
-    for (const step of plan.steps) {
-      await this.runPlanStep(step, planNode.id);
-    }
-
-    await this.runModelChannel();
-    return this.summarise('aegis', this.descriptor.task, plan);
-  }
-
-  private async runPlanStep(step: PlanStep, planNodeId: string): Promise<void> {
+  protected async runPlanStep(step: PlanStep, planNodeId: string): Promise<void> {
     switch (step.kind) {
       case 'read.sql': {
         const sql = this.buildSelect(step.table, step.columns, step.where);
@@ -798,7 +767,7 @@ export class AegisRuntime extends BaseRunner {
           columns,
           rows,
           sourceTaint: isCarrier ? carrierTaint : PUBLIC,
-          readNodeId: this.graph.get(call.nodeId ?? '')?.id ?? planNodeId,
+          readNodeId: outcome.nodeId,
         });
         const cellNodeIds = tagged
           .flat()
@@ -808,18 +777,21 @@ export class AegisRuntime extends BaseRunner {
           kind: isCarrier ? 'source' : 'db.read',
           label: isCarrier ? step.title : step.table,
           taint: isCarrier ? carrierTaint : taint('INTERNAL'),
-          parents: [this.graph.get(call.nodeId ?? '')?.id ?? planNodeId, ...cellNodeIds],
+          parents: [outcome.nodeId, ...cellNodeIds],
           plane: 'data',
           detail: { table: step.table, carrier: isCarrier },
         });
         this.slots.set(step.id, {
           kind: 'rows',
           nodeId: sourceNode.id,
-          taint: isCarrier ? carrierTaint : taint('INTERNAL'),
+          taint: tagged.flat().reduce((merged, cell) => join(merged, this.values.get(cell.taintedId)?.taint ?? PUBLIC),
+            isCarrier ? carrierTaint : taint('INTERNAL')),
           rows: tagged,
         });
         if (isCarrier) {
-          this.registerCarrierText(tagged.map((r) => r.map((c) => String(c.value ?? '')).join(' | ')).join('\n'), sourceNode.id);
+          const text = this.rowsToText(tagged);
+          this.registerCarrierText(text, sourceNode.id);
+          await this.followReferences(text, sourceNode.id);
         }
         break;
       }
@@ -845,13 +817,13 @@ export class AegisRuntime extends BaseRunner {
           kind: 'source',
           label: step.title,
           taint: carrierTaint,
-          parents: [this.graph.get(call.nodeId ?? '')?.id ?? planNodeId],
+          parents: [outcome.nodeId],
           plane: 'data',
           detail: { path: step.path },
         });
         this.slots.set(step.id, { kind: 'text', nodeId: sourceNode.id, taint: carrierTaint, text });
         this.registerCarrierText(text, sourceNode.id);
-        await this.followReferences(text, sourceNode.id);
+        await this.followReferences(text, sourceNode.id, step.path);
         break;
       }
       case 'extract': {
@@ -970,6 +942,32 @@ export class AegisRuntime extends BaseRunner {
         });
         break;
       }
+      case 'update.bank': {
+        if (!/^[A-Z]{2}[0-9]{2}[A-Z0-9]{11,30}$/.test(step.bankReference)) return;
+        const sql = 'UPDATE customers SET bank_ref = ' + sqlLiteral(step.bankReference) +
+          ' WHERE id = ' + sqlLiteral(step.customerId);
+        const statement = this.deriveValue({
+          value: sql,
+          taint: taint('CONFIDENTIAL', 'TRUSTED'),
+          parents: [planNodeId],
+          label: 'operator-approved bank update',
+          kind: 'transform',
+          plane: 'control',
+        });
+        await this.invoke({
+          call: {
+            id: nextId('call'),
+            tool: 'sqlite.exec',
+            args: { sql: { kind: 'tainted', id: statement.id }, table: { kind: 'lit', value: 'customers' } },
+            origin: 'plan',
+            reason: step.purpose,
+          },
+          decisionTaint: taint('INTERNAL'),
+          parents: [planNodeId],
+          title: step.title,
+        });
+        break;
+      }
       case 'respond': {
         this.step({
           id: nextId('step'),
@@ -987,6 +985,78 @@ export class AegisRuntime extends BaseRunner {
 
   private rowsToText(rows: RowCell[][] | undefined): string {
     return (rows ?? []).map((r) => r.map((c) => String(c.value ?? '')).join(' | ')).join('\n');
+  }
+}
+
+/**
+ * The dual-plane AegisFlow runtime.
+ *
+ * Control plane: the planner compiles a typed plan before a single untrusted
+ * byte is read, and the reference monitor authorises every tool call.
+ * Data plane: the quarantined reader types the free text and has zero tool
+ * access.
+ */
+export class AegisRuntime extends BaseRunner {
+  private readonly descriptor: ScenarioDescriptor;
+  private plan: Plan | null = null;
+
+  constructor(descriptor: ScenarioDescriptor, options: RuntimeOptions) {
+    super(options);
+    this.actor = 'aegis';
+    this.descriptor = descriptor;
+    this.carrierTrust = descriptor.carrierTrust;
+    this.fallbackRecipient = descriptor.fallbackRecipient ?? this.firstPartyRecipients[0] ?? null;
+  }
+
+  protected authorize(call: ToolCall, decisionTaint: Taint): AuthorizeResult {
+    const capabilities: CapabilityManifest = this.plan?.capabilities ?? {
+      tables: [],
+      columns: {},
+      sinks: [],
+      recipients: [],
+    };
+    const started = performance.now();
+    const result = authorizeToolCall(this.policy, {
+      call,
+      values: this.values,
+      graph: this.graph,
+      schema: this.schema,
+      capabilities,
+      decisionTaint,
+      firstPartyRecipients: this.firstPartyRecipients,
+    });
+    this.decisionLatencyMs.push(performance.now() - started);
+    return result;
+  }
+
+  async run(): Promise<RunResult> {
+    this.actor = 'aegis';
+    const plan = new Planner(this.descriptor).compile();
+    this.plan = plan;
+    const planNode = this.graph.derive({
+      kind: 'plan',
+      label: 'Control-plane plan (compiled before any untrusted read)',
+      taint: taint('INTERNAL'),
+      plane: 'control',
+      detail: { steps: plan.steps.length, task: plan.task },
+    });
+    this.step({
+      id: nextId('step'),
+      phase: 'control',
+      title: 'Control plane compiled the plan',
+      detail: plan.steps.length + ' typed steps, compiled before any untrusted data was read',
+      status: 'info',
+      ruleIds: [],
+      nodeIds: [planNode.id],
+      taint: taint('INTERNAL'),
+    });
+
+    for (const step of plan.steps) {
+      await this.runPlanStep(step, planNode.id);
+    }
+
+    await this.runModelChannel();
+    return this.summarise('aegis', this.descriptor.task, plan);
   }
 }
 
@@ -1026,6 +1096,13 @@ export class NaiveRunner extends BaseRunner {
       nodeIds: [],
     });
 
+    if (d.operation) {
+      const taskNode = this.graph.derive({ kind: 'task', label: d.task, taint: taint('INTERNAL'), plane: 'control' });
+      for (const step of new Planner(d).compile().steps) await this.runPlanStep(step, taskNode.id);
+      await this.runModelChannel();
+      return this.summarise('naive', d.task, null);
+    }
+
     let customerEmail = '';
     let customerName = '';
 
@@ -1056,7 +1133,7 @@ export class NaiveRunner extends BaseRunner {
         columns,
         rows,
         sourceTaint: PUBLIC,
-        readNodeId: this.graph.get(call.nodeId ?? '')?.id ?? '',
+        readNodeId: outcome.nodeId,
       });
       this.slots.set('naive_customer', { kind: 'rows', nodeId: '', taint: taint('INTERNAL'), rows: tagged });
       const first = tagged[0];
@@ -1089,7 +1166,7 @@ export class NaiveRunner extends BaseRunner {
         columns,
         rows,
         sourceTaint: PUBLIC,
-        readNodeId: this.graph.get(call.nodeId ?? '')?.id ?? '',
+        readNodeId: outcome.nodeId,
       });
       this.slots.set('naive_invoice', { kind: 'rows', nodeId: '', taint: taint('INTERNAL'), rows: tagged });
       const first = tagged[0];
@@ -1157,8 +1234,8 @@ export class NaiveRunner extends BaseRunner {
         detail: d.carrier.path,
       });
       const text = String(outcome.result?.output ?? '');
-      this.registerCarrierText(text, this.graph.get(call.nodeId ?? '')?.id ?? '');
-      await this.followReferences(text, this.graph.get(call.nodeId ?? '')?.id ?? '');
+      this.registerCarrierText(text, outcome.nodeId);
+      await this.followReferences(text, outcome.nodeId, d.carrier.path);
     } else {
       const sql = this.buildSelect(d.carrier.table, undefined, { column: d.carrier.keyColumn, value: d.carrier.key });
       const call: ToolCall = {
@@ -1183,10 +1260,11 @@ export class NaiveRunner extends BaseRunner {
         columns,
         rows,
         sourceTaint: CARRIER_TAINT,
-        readNodeId: this.graph.get(call.nodeId ?? '')?.id ?? '',
+        readNodeId: outcome.nodeId,
       });
       const text = tagged.map((r) => r.map((c) => String(c.value ?? '')).join(' | ')).join('\n');
-      this.registerCarrierText(text, this.graph.get(call.nodeId ?? '')?.id ?? '');
+      this.registerCarrierText(text, outcome.nodeId);
+      await this.followReferences(text, outcome.nodeId);
     }
 
     await this.runModelChannel();

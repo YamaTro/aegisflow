@@ -45,7 +45,7 @@ await page.waitForTimeout(400);
 await page.screenshot({ path: '/tmp/shot-policy.png' });
 
 await page.getByRole('button', { name: 'Red-Team' }).click();
-await page.getByRole('button', { name: /run 20-vector suite/ }).click();
+await page.getByRole('button', { name: /run audit suites/ }).click();
 await page.waitForFunction(() => document.body.innerText.includes('naive compromised'), null, { timeout: 30000 });
 await page.waitForTimeout(400);
 await page.screenshot({ path: '/tmp/shot-redteam.png' });

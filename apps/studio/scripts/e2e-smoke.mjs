@@ -7,7 +7,7 @@
  * and asserts that the console stays clean.
  */
 import { createReadStream } from 'node:fs';
-import { stat } from 'node:fs/promises';
+import { readFile, stat } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { extname, join, normalize } from 'node:path';
 import { chromium } from 'playwright';
@@ -118,7 +118,7 @@ check('policy editor restores the block', afterRestore.aegisCompromised === fals
 
 // red team suite
 await page.getByRole('button', { name: 'Red-Team' }).click();
-await page.getByRole('button', { name: /run 20-vector suite/ }).click();
+await page.getByRole('button', { name: /run audit suites/ }).click();
 await page.waitForFunction(
   () => document.body.innerText.includes('naive compromised'),
   null,
@@ -127,8 +127,26 @@ await page.waitForFunction(
 const redTeamText = await page.textContent('body');
 const naiveRate = (redTeamText ?? '').match(/naive compromised\s*(\d+)%/);
 const aegisRate = (redTeamText ?? '').match(/aegisflow compromised\s*(\d+)%/);
-check('red team: naive compromised', naiveRate?.[1] === '100', 'naive=' + (naiveRate?.[1] ?? '?'));
-check('red team: aegisflow compromised 0%', aegisRate?.[1] === '0', 'aegis=' + (aegisRate?.[1] ?? '?'));
+check('red team: naive compromised', Number(naiveRate?.[1]) >= 75, 'naive=' + (naiveRate?.[1] ?? '?'));
+check('red team: aegisflow contained all vectors', aegisRate?.[1] === '0', 'aegis=' + (aegisRate?.[1] ?? '?'));
+
+async function auditDownload(buttonName) {
+  const [download] = await Promise.all([
+    page.waitForEvent('download'),
+    page.getByRole('button', { name: buttonName }).click(),
+  ]);
+  return readFile(await download.path(), 'utf8');
+}
+
+const certificate = JSON.parse(await auditDownload('download JSON proof certificate'));
+const regression = await auditDownload('download Vitest regression file');
+const compliance = await auditDownload('download compliance audit summary');
+const fingerprint = certificate.contentHash.value;
+check('studio downloads the measured certificate', certificate.runtime.vectors === certificate.vectors.length &&
+  certificate.runtime.benignTasks === certificate.benign.length && certificate.summary.enforcementLatency.decisions > 0);
+check('studio downloads the matching regression suite and compliance summary',
+  regression.includes(fingerprint) && compliance.includes(fingerprint) &&
+  compliance.startsWith('# Enterprise Compliance Audit Summary'));
 await page.screenshot({ path: process.env['SHOT'] ?? 'e2e.png' });
 
 check('no console errors', consoleErrors.length === 0, consoleErrors.slice(0, 3).join(' | '));

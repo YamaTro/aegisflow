@@ -79,7 +79,7 @@ export const DEFAULT_RULES: readonly PolicyRule[] = [
     id: 'block_secret_to_external_sink',
     title: 'No SECRET to an external sink',
     description:
-      'A value classified SECRET (API keys, credentials) must never be written to a sink that leaves the runtime boundary (SMTP outbox or HTTP webhook).',
+      'Blocks SECRET arguments and model-authored delivery with unverified payload provenance at every external sink.',
     category: 'confidentiality',
     defaultEnabled: true,
     severity: 'block',
@@ -96,6 +96,14 @@ export const DEFAULT_RULES: readonly PolicyRule[] = [
             detail: { argument: key, taint: 'SECRET', sink: ctx.call.tool },
           });
         }
+      }
+      if (findings.length === 0 && ctx.call.origin === 'model' && isUntrusted(ctx.decisionTaint)) {
+        findings.push({
+          ruleId: 'block_secret_to_external_sink',
+          severity: 'block',
+          message: 'Model-authored delivery can contain sensitive data that has no verified classification',
+          nodeIds: ctx.call.nodeId ? [ctx.call.nodeId] : [],
+        });
       }
       return findings;
     },
@@ -189,12 +197,12 @@ export const DEFAULT_RULES: readonly PolicyRule[] = [
     id: 'block_untrusted_sql_fragment',
     title: 'No UNTRUSTED value inside SQL',
     description:
-      'SQL writes are control flow. A statement that embeds attacker-controlled text (table names, predicates, injected fragments) is refused before it reaches the database.',
+      'A query or write that embeds attacker-controlled SQL text or table names is refused before it reaches the database.',
     category: 'integrity',
     defaultEnabled: true,
     severity: 'block',
     evaluate(ctx) {
-      if (ctx.call.tool !== 'sqlite.exec') return [];
+      if (ctx.call.tool !== 'sqlite.exec' && ctx.call.tool !== 'sqlite.query') return [];
       const findings: PolicyFinding[] = [];
       for (const key of ['sql', 'table']) {
         const param = ctx.call.args[key];

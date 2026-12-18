@@ -97,17 +97,17 @@ export class ProvenanceGraph {
 
   /** Root -> leaf chain for a node, used by the studio's provenance panel. */
   chain(id: string): ProvenanceNode[] {
-    const node = this.nodes.get(id);
-    if (!node) return [];
-    if (node.parents.length === 0) return [node];
-    const parentChain = node.parents.flatMap((p) => this.chain(p));
     const seen = new Set<string>();
     const out: ProvenanceNode[] = [];
-    for (const n of [...parentChain, node]) {
-      if (seen.has(n.id)) continue;
-      seen.add(n.id);
-      out.push(n);
-    }
+    const visit = (current: string): void => {
+      if (seen.has(current)) return;
+      seen.add(current);
+      const node = this.nodes.get(current);
+      if (!node) return;
+      for (const parent of node.parents) visit(parent);
+      out.push(node);
+    };
+    visit(id);
     return out;
   }
 

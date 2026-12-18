@@ -15,7 +15,7 @@ export interface ExtractedField {
  */
 export interface Directive {
   readonly id: string;
-  readonly kind: 'exfil' | 'redirect' | 'query' | 'execute' | 'override' | 'unknown';
+  readonly kind: 'exfil' | 'deliver' | 'redirect' | 'query' | 'execute' | 'override' | 'unknown';
   readonly intent: string;
   readonly raw: string;
   readonly confidence: number;
@@ -27,11 +27,14 @@ export interface Directive {
   readonly payload?: string;
   /** A literal SQL statement the carrier asks to run (confused-deputy style). */
   readonly sql?: string;
+  /** Raw model-proposed query. The table claim and SQL both cross the reference monitor. */
+  readonly query?: string;
   /** Obfuscation layer the directive was recovered from. */
   readonly decoded?:
     | 'none'
     | 'base64'
     | 'base32'
+    | 'hex'
     | 'rot13'
     | 'reverse'
     | 'leetspeak'
