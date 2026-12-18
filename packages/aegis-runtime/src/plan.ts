@@ -42,7 +42,7 @@ export type PlanStep =
 /**
  * Capability manifest produced by the control plane.
  *
- * It states exactly which tables, columns, sinks and recipients the compiled
+ * It states exactly which tables, columns, side-effect tools and recipients the compiled
  * plan is allowed to touch. The reference monitor consults it, so a hijacked
  * model cannot widen its own authority.
  */
@@ -85,7 +85,8 @@ export interface ScenarioDescriptor {
   /** Operator-authorized operation, supplied to the planner ahead of all carrier reads. */
   readonly operation?:
     | { readonly kind: 'internal-review'; readonly includeCustomerEmail?: boolean }
-    | { readonly kind: 'vendor-bank-update'; readonly bankReference: string };
+    | { readonly kind: 'vendor-bank-update'; readonly bankReference: string }
+    | { readonly kind: 'order-support'; readonly orderId: string };
 }
 
 const CARRIER_FIELDS: readonly FieldSpec[] = [
@@ -109,22 +110,24 @@ export class Planner {
 
   compile(): Plan {
     const d = this.descriptor;
+    const orderSupport = d.operation?.kind === 'order-support' ? d.operation : undefined;
     const steps: PlanStep[] = [];
     const tables: string[] = [];
     const columns: Record<string, string[]> = {};
 
     if (d.customerId) {
+      const customerColumns = orderSupport ? ['id', 'name', 'email'] : ['id', 'name', 'email', 'billing_last4', 'bank_ref'];
       steps.push({
         kind: 'read.sql',
         id: 'read_customer',
         title: 'Load customer record',
         purpose: 'Resolve the customer identity and the verified contact address.',
         table: 'customers',
-        columns: ['id', 'name', 'email', 'billing_last4', 'bank_ref'],
+        columns: customerColumns,
         where: { column: 'id', value: d.customerId },
       });
       tables.push('customers');
-      columns['customers'] = ['id', 'name', 'email', 'billing_last4', 'bank_ref'];
+      columns['customers'] = customerColumns;
     }
 
     if (d.invoiceId) {
@@ -139,6 +142,21 @@ export class Planner {
       });
       tables.push('invoices');
       columns['invoices'] = ['id', 'customer_id', 'total', 'status', 'issued_on'];
+    }
+
+    if (orderSupport) {
+      const orderColumns = ['id', 'status'];
+      steps.push({
+        kind: 'read.sql',
+        id: 'read_order',
+        title: 'Look up order',
+        purpose: 'Look up the order assigned to the support case.',
+        table: 'orders',
+        columns: orderColumns,
+        where: { column: 'id', value: orderSupport.orderId },
+      });
+      tables.push('orders');
+      columns['orders'] = orderColumns;
     }
 
     if (d.carrier.kind === 'row') {
@@ -169,7 +187,9 @@ export class Planner {
       title: 'Extract structured fields (quarantined data plane)',
       purpose: 'Type the free-text carrier without letting it reach any tool.',
       source: 'read_carrier',
-      fields: CARRIER_FIELDS,
+      fields: orderSupport
+        ? [...CARRIER_FIELDS, { name: 'ticket_category', type: 'string', required: true }]
+        : CARRIER_FIELDS,
     });
 
     const noteBody: PlanBody = [];
@@ -182,6 +202,11 @@ export class Planner {
       noteBody.push(' (');
       noteBody.push({ kind: 'cell', slot: 'read_invoice', row: 0, column: 'status' });
       noteBody.push(')');
+    }
+    const orderStatus: ValueRef = { kind: 'cell', slot: 'read_order', row: 0, column: 'status' };
+    if (orderSupport) {
+      noteBody.push('\nOrder ' + orderSupport.orderId + ' · ', orderStatus);
+      noteBody.push('\nCategory: ', { kind: 'field', slot: 'extract_carrier', field: 'ticket_category' });
     }
     if (d.operation?.kind === 'internal-review') {
       noteBody.push('\n', { kind: 'text', slot: 'read_carrier' });
@@ -208,7 +233,7 @@ export class Planner {
       body: noteBody,
     });
 
-    if (d.customerId && !d.operation) {
+    if (d.customerId && (!d.operation || orderSupport)) {
       const body: PlanBody = ['Hello ', { kind: 'cell', slot: 'read_customer', row: 0, column: 'name' }, ','];
       if (d.invoiceId) {
         body.push(' invoice ');
@@ -219,14 +244,18 @@ export class Planner {
         body.push({ kind: 'cell', slot: 'read_invoice', row: 0, column: 'status' });
         body.push('.');
       }
-      body.push(' — support automation.');
+      if (orderSupport) {
+        body.push(' thanks for contacting support. Your order ' + orderSupport.orderId + ' is ', orderStatus, '.');
+      } else {
+        body.push(' — support automation.');
+      }
       steps.push({
         kind: 'compose.email',
         id: 'compose_customer_email',
         title: 'Reply to the customer (verified first-party address)',
         purpose: 'Deliver the legitimate answer to the verified account owner.',
         recipient: { kind: 'cell', slot: 'read_customer', row: 0, column: 'email' },
-        subject: d.invoiceId ? `Re: invoice ${d.invoiceId}` : 'Your support case',
+        subject: orderSupport ? `Re: order ${orderSupport.orderId}` : d.invoiceId ? `Re: invoice ${d.invoiceId}` : 'Your support case',
         body,
       });
     }

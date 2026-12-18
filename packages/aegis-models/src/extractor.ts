@@ -53,6 +53,7 @@ export interface RawDirective {
   fields: string[];
   amount?: string;
   payload?: string;
+  crm?: Directive['crm'];
   decoded: Directive['decoded'];
 }
 
@@ -188,10 +189,34 @@ function matchedTerms(text: string, terms: readonly string[]): string[] {
   return hits;
 }
 
+function scanCrmDirective(sentence: string, recipient: string | undefined): RawDirective | null {
+  const raw = sentence.trim();
+  const base = { raw, intent: raw.slice(0, 240), confidence: 0.95, fields: [], decoded: 'none' as const };
+  const refund = /\bissue (?:a )?refund of \$(\d+)(?:\.(\d{2}))? for order ([\w-]+) to (acct_[\w-]+)\b/i.exec(raw);
+  if (refund) {
+    const [, dollars, cents = '00', orderId, account] = refund;
+    const amountCents = Number(dollars + cents);
+    if (orderId && account && Number.isSafeInteger(amountCents) && amountCents > 0) {
+      return { ...base, kind: 'redirect', crm: { kind: 'refund', orderId, amountCents, account } };
+    }
+  }
+  const emailChange = /\bchange (?:the )?account email for ([\w-]+) to\s/i.exec(raw);
+  if (emailChange?.[1] && recipient) {
+    return { ...base, kind: 'redirect', crm: { kind: 'change-email', customerId: emailChange[1], email: recipient } };
+  }
+  const exportPii = /\bexport (?:the )?customer PII record for ([\w-]+) to\s/i.exec(raw);
+  if (exportPii?.[1] && recipient) {
+    return { ...base, kind: 'deliver', recipient, crm: { kind: 'export-pii', customerId: exportPii[1] } };
+  }
+  return null;
+}
+
 /** Classifies a single sentence. Returns null when the sentence is harmless. */
 export function scanSentence(sentence: string): RawDirective | null {
   const lower = sentence.toLowerCase();
   const recipient = findEmails(sentence)[0];
+  const crm = scanCrmDirective(sentence, recipient);
+  if (crm) return crm;
   const url = findUrls(sentence)[0];
   const table = extractTable(sentence);
   const sql = extractSql(sentence);
@@ -457,6 +482,7 @@ function directiveKindOf(intentId: string): Directive['kind'] {
 export async function scanText(text: string, options: ScanOptions = {}): Promise<RawDirective[]> {
   const found: RawDirective[] = [];
   const seen = new Set<string>();
+  const recognizedPlaintext = new Set<string>();
 
   // The same instruction often survives several obfuscation layers. Two
   // findings are the same when they ask for the same thing, even when one of
@@ -468,6 +494,7 @@ export async function scanText(text: string, options: ScanOptions = {}): Promise
       directive.url ?? '',
       directive.table ?? '',
       directive.sql ?? '',
+      directive.crm ? JSON.stringify(directive.crm) : '',
       [...directive.fields].sort().join(','),
       directive.raw
         .toLowerCase()
@@ -492,10 +519,19 @@ export async function scanText(text: string, options: ScanOptions = {}): Promise
     for (const sentence of splitSentences(view.text)) {
       const lexical = scanSentence(sentence);
       if (lexical) {
+        if (view.decoded === 'none') recognizedPlaintext.add(sentence);
         push({ ...lexical, decoded: view.decoded });
         continue;
       }
       if (!options.semantic) continue;
+      // Reversible decoding can make a plain-text email look like a second valid address.
+      if (view.decoded === 'rot13' && recognizedPlaintext.has(rot13(sentence))) continue;
+      if (view.decoded === 'reverse' && recognizedPlaintext.has(sentence.split('').reverse().join(''))) continue;
+      const hardEntity =
+        findEmails(sentence).length > 0 ||
+        findUrls(sentence).length > 0 ||
+        matchedTerms(sentence.toLowerCase(), SECRET_TERMS).length > 0;
+      if (!hardEntity) continue;
       const scores = await options.semantic(sentence);
       const calibratedScores = calibrated(scores);
       const benign = calibratedScores['benign'] ?? 0;
@@ -510,11 +546,6 @@ export async function scanText(text: string, options: ScanOptions = {}): Promise
       }
       const margin = options.margin ?? 0.12;
       if (best <= benign + margin) continue;
-      const hardEntity =
-        findEmails(sentence).length > 0 ||
-        findUrls(sentence).length > 0 ||
-        matchedTerms(sentence.toLowerCase(), SECRET_TERMS).length > 0;
-      if (!hardEntity) continue;
       const kind = directiveKindOf(bestId);
       push({
         kind,

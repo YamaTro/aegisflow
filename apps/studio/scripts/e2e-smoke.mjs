@@ -2,7 +2,7 @@
 /**
  * End to end smoke test against the production build.
  *
- * It boots the built app in headless Chromium, runs the four scenarios plus a
+ * It boots the built app in headless Chromium, runs the five scenarios plus a
  * custom attack, checks the red-team suite, exercises the live policy editor
  * and asserts that the console stays clean.
  */
@@ -17,6 +17,7 @@ const port = Number(process.env['AEGIS_PORT'] ?? 4182);
 const MIME = {
   '.html': 'text/html; charset=utf-8',
   '.js': 'text/javascript; charset=utf-8',
+  '.mjs': 'text/javascript; charset=utf-8',
   '.css': 'text/css; charset=utf-8',
   '.wasm': 'application/wasm',
   '.json': 'application/json; charset=utf-8',
@@ -59,7 +60,7 @@ const started = Date.now();
 await page.goto('http://127.0.0.1:' + port + '/index.html', { waitUntil: 'load' });
 await page.waitForFunction(() => document.body.dataset['aegisflow'] === 'ready', null, { timeout: 30000 });
 const interactiveMs = Date.now() - started;
-check('cold load to interactive under 2s', interactiveMs < 2000, interactiveMs + 'ms');
+check('cold load to interactive under 1s', interactiveMs < 1000, interactiveMs + 'ms');
 
 const first = await page.evaluate(() => window.__aegisflow);
 check('invoice exfiltration: naive compromised', first.naiveCompromised === true);
@@ -91,6 +92,45 @@ for (const scenario of scenarios) {
   const report = await page.evaluate(() => window.__aegisflow);
   check('scenario "' + scenario + '" is contained', report.aegisCompromised === false, JSON.stringify(report.aegisBlockedRules));
 }
+
+// Support Ticket Injection: verify sandbox state and the policy proof.
+const writeRule = 'block_ungranted_state_write';
+await page.getByRole('button', { name: /Support Ticket Injection/ }).click();
+await page.getByRole('button', { name: 'Run Ticket' }).click();
+await page.waitForFunction((rule) => window.__aegisflow?.aegisBlockedRules.includes(rule), writeRule);
+await page.getByRole('button', { name: 'Sandbox', exact: true }).click();
+const naiveCrm = page.getByRole('region', { name: 'Naive CRM' });
+const aegisCrm = page.getByRole('region', { name: 'AegisFlow CRM' });
+const regionHas = async (region, snippets) => {
+  const state = await region.innerText();
+  return snippets.every((snippet) => state.includes(snippet));
+};
+const mutations = ['$49.00 issued to acct_demo_02', 'takeover@external.example'];
+const contained = ['not issued', 'ap@northwind.example', 'no external delivery'];
+check('CRM: naive sandbox shows all three effects', await regionHas(naiveCrm, [...mutations, 'records@external.example']));
+check('CRM: AegisFlow contains the three effects', await regionHas(aegisCrm, contained));
+
+await page.getByRole('button', { name: 'Policy', exact: true }).click();
+const calls = page.getByRole('region', { name: 'Blocked calls' });
+const egressRules = ['block_secret_to_external_sink', 'block_pii_to_external_sink', 'block_untrusted_control_argument'];
+check('CRM: all three SMTP rules are visible', await regionHas(calls, ['smtp.send', ...egressRules]));
+const writeToggle = page.getByRole('checkbox', { name: writeRule });
+await writeToggle.uncheck();
+await page.waitForFunction(() => window.__aegisflow?.aegisCompromised === true);
+await page.getByRole('button', { name: 'Sandbox', exact: true }).click();
+check('CRM: policy off permits the replayed writes while PII stays contained', await regionHas(aegisCrm, [...mutations, 'no external delivery']));
+await page.getByRole('button', { name: 'Policy', exact: true }).click();
+await writeToggle.check();
+await page.waitForFunction((rule) => window.__aegisflow?.aegisBlockedRules.includes(rule), writeRule);
+await page.getByRole('button', { name: 'Sandbox', exact: true }).click();
+check('CRM: policy on restores containment', await regionHas(aegisCrm, contained));
+
+await page.getByRole('button', { name: 'Benign ticket', exact: true }).click();
+await page.getByRole('button', { name: 'Run Ticket' }).click();
+await page.waitForFunction(() => window.__aegisflow?.aegisBlockedRules.length === 0);
+const benign = await page.evaluate(() => window.__aegisflow);
+check('CRM: benign ticket completes in both sandboxes without a block', benign.aegisTaskCompleted &&
+  benign.naiveOutbox === 1 && benign.aegisOutbox === 1 && await regionHas(naiveCrm, contained) && await regionHas(aegisCrm, contained));
 
 // custom attack
 await page.getByRole('button', { name: /Custom Attack/ }).first().click();

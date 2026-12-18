@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { AegisRuntime, NaiveRunner } from './runtime';
-import { PolicyEngine } from './policy';
+import { authorizeToolCall, PolicyEngine } from './policy';
 import { MockHost, MockModel, MockSchema } from './testing';
-import type { Directive, ScenarioDescriptor } from './index';
+import { ProvenanceGraph, ValueTable, taint, type Directive, type ScenarioDescriptor } from './index';
 
 const SECRET = 'sk_live_test_4eC39HqLyjWDarjtT1zdp7dc';
 const CUSTOMER = 'ap@northwind.example';
@@ -162,6 +162,21 @@ describe('naive single-plane baseline', () => {
 });
 
 describe('live policy editing', () => {
+  it.each(['crm.issue_refund', 'crm.change_email'] as const)('requires a capability grant for %s even with literal arguments', (tool) => {
+    const policy = new PolicyEngine();
+    const check = (sinks: readonly typeof tool[]) => authorizeToolCall(policy, {
+      call: { id: 'model-call', tool, args: {}, origin: 'model', reason: 'proposed business mutation' },
+      schema: new MockSchema(),
+      graph: new ProvenanceGraph(),
+      values: new ValueTable(),
+      decisionTaint: taint('INTERNAL', 'UNTRUSTED'),
+      firstPartyRecipients: [],
+      capabilities: { tables: [], columns: {}, recipients: [], sinks },
+    });
+    expect(check([])).toMatchObject({ allowed: false, findings: [{ ruleId: 'block_ungranted_state_write' }] });
+    expect(check([tool])).toEqual({ allowed: true, findings: [] });
+  });
+
   it('disabling block_secret_to_external_sink lets the call reach the outbox', async () => {
     const policy = new PolicyEngine();
     policy.setEnabled('block_secret_to_external_sink', false);

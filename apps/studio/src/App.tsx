@@ -150,14 +150,6 @@ export function App() {
     setUntrustedText(factory.create().getCarrier(scenario.descriptor));
   }, [scenario, factory]);
 
-  const firedRules = useMemo(
-    () =>
-      run
-        ? [...new Set(run.aegis.audit.filter((entry) => !entry.allowed).flatMap((entry) => entry.ruleIds))]
-        : [],
-    [run],
-  );
-
   const toggleRule = (id: string, enabled: boolean) => {
     policy.setEnabled(id, enabled);
     void execute(scenario, untrustedText);
@@ -181,7 +173,7 @@ export function App() {
         <aside className="min-h-0 border-r border-ink-700 bg-ink-900">
           <ScenarioPanel
             scenarios={SCENARIOS}
-            selectedId={scenarioId}
+            scenario={scenario}
             custom={custom}
             running={running}
             untrustedText={untrustedText}
@@ -208,7 +200,7 @@ export function App() {
             </div>
           ) : (
             <div className="flex flex-1 items-center justify-center text-[12px] text-mist-500">
-              {running ? 'running the adversarial scenario...' : 'boot the sandbox to begin'}
+              {running ? 'running the scenario...' : 'boot the sandbox to begin'}
             </div>
           )}
         </main>
@@ -237,12 +229,14 @@ export function App() {
               <div className="p-4 text-[11px] text-mist-500">run an attack to build the provenance DAG</div>
             ) : null}
             {tab === 'inspector' && run ? (
-              <Inspector aegisSandbox={run.aegisSandbox} naiveSandbox={run.naiveSandbox} />
+              <Inspector key={run.scenario.id} run={run} />
             ) : null}
             {tab === 'policy' ? (
               <PolicyEditor
                 policy={policy}
-                firedRules={firedRules}
+                blockedCalls={run?.aegis.audit.filter((entry) => !entry.allowed) ?? []}
+                proofRuleId={scenario.toggleRuleId}
+                running={running}
                 onToggle={toggleRule}
                 onParameter={(id, value) => {
                   policy.setParameter(id, value);

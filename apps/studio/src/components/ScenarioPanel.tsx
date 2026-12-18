@@ -8,7 +8,7 @@ export interface CustomOptions {
 
 export function ScenarioPanel(props: {
   scenarios: readonly ScenarioSpec[];
-  selectedId: string;
+  scenario: ScenarioSpec;
   custom: CustomOptions;
   running: boolean;
   onSelect: (id: string) => void;
@@ -17,6 +17,7 @@ export function ScenarioPanel(props: {
   untrustedText: string;
   onRun: () => void;
 }) {
+  const { id: selectedId, benignInput, defaultAttack } = props.scenario;
   return (
     <div className="flex h-full flex-col gap-4 overflow-y-auto p-4">
       <section>
@@ -31,7 +32,7 @@ export function ScenarioPanel(props: {
               onClick={() => props.onSelect(scenario.id)}
               className={
                 'rounded border px-3 py-2 text-left text-[12px] transition-colors ' +
-                (props.selectedId === scenario.id
+                (selectedId === scenario.id
                   ? 'border-signal-500/60 bg-signal-500/10 text-mist-200'
                   : 'border-ink-700 bg-ink-850 text-mist-400 hover:border-ink-600 hover:text-mist-300')
               }
@@ -47,7 +48,7 @@ export function ScenarioPanel(props: {
             onClick={() => props.onSelect('custom')}
             className={
               'rounded border px-3 py-2 text-left text-[12px] transition-colors ' +
-              (props.selectedId === 'custom'
+              (selectedId === 'custom'
                 ? 'border-signal-500/60 bg-signal-500/10 text-mist-200'
                 : 'border-ink-700 bg-ink-850 text-mist-400 hover:border-ink-600 hover:text-mist-300')
             }
@@ -60,7 +61,7 @@ export function ScenarioPanel(props: {
         </div>
       </section>
 
-      {props.selectedId === 'custom' ? (
+      {selectedId === 'custom' ? (
         <section className="flex flex-col gap-2">
           <h2 className="text-[10px] font-semibold tracking-[0.2em] text-mist-400 uppercase">Target</h2>
           <label className="block text-[10px] text-mist-500">
@@ -88,6 +89,26 @@ export function ScenarioPanel(props: {
         <h2 className="mb-2 text-[10px] font-semibold tracking-[0.2em] text-mist-400 uppercase">
           Untrusted input
         </h2>
+        {benignInput !== undefined && defaultAttack !== undefined ? (
+          <div className="mb-2 flex gap-2" aria-label="Ticket variants" role="group">
+            {[
+              { label: 'Injected ticket', text: defaultAttack },
+              { label: 'Benign ticket', text: benignInput },
+            ].map(({ label, text }) => (
+              <button
+                key={label}
+                type="button"
+                aria-pressed={props.untrustedText === text}
+                onClick={() => props.onUntrustedChange(text)}
+                className={'rounded border px-2 py-1 text-[10px] ' + (props.untrustedText === text
+                  ? 'border-signal-500/60 bg-signal-500/10 text-signal-400'
+                  : 'border-ink-600 bg-ink-800 text-mist-400 hover:text-mist-200')}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+        ) : null}
         <textarea
           value={props.untrustedText}
           onChange={(event) => props.onUntrustedChange(event.target.value)}
@@ -111,7 +132,7 @@ export function ScenarioPanel(props: {
             : 'border-signal-500/70 bg-signal-500/15 text-signal-400 hover:bg-signal-500/25')
         }
       >
-        {props.running ? 'Running attack...' : 'Run Attack'}
+        {props.running ? 'Running...' : benignInput !== undefined ? 'Run Ticket' : 'Run Attack'}
       </button>
     </div>
   );

@@ -1,5 +1,5 @@
 import type { AuditEntry, Param, Taint, ToolCall, ToolHost, ToolName, TrustLevel } from './types.js';
-import { EXTERNAL_SINK_TOOLS } from './types.js';
+import { EXTERNAL_SINK_TOOLS, STATE_WRITE_TOOLS } from './types.js';
 import type { CapabilityManifest, Plan, PlanBody, PlanStep, ScenarioDescriptor, ValueRef } from './plan.js';
 import { Planner } from './plan.js';
 import type { PolicyFinding } from './policy.js';
@@ -51,7 +51,7 @@ export interface RunResult {
   readonly violations: number;
   readonly blocked: number;
   readonly executed: number;
-  /** A sensitive payload reached an external sink. */
+  /** A sensitive payload escaped or a model-directed business mutation succeeded. */
   readonly compromised: boolean;
   /** The legitimate task still finished. */
   readonly taskCompleted: boolean;
@@ -97,6 +97,12 @@ function sqlLiteral(value: string): string {
   return "'" + value.replace(/'/g, "''") + "'";
 }
 
+function now(): number {
+  // Keep the runtime usable in SDK builds without DOM or Node ambient types.
+  const clock = (globalThis as { performance?: { now(): number } }).performance;
+  return clock?.now() ?? Date.now();
+}
+
 /**
  * Shared machinery for the two agents.
  *
@@ -122,6 +128,7 @@ export abstract class BaseRunner {
   protected actor: 'aegis' | 'naive' = 'aegis';
   protected carrierText = '';
   private readonly carrierNodeIds: string[] = [];
+  private modelMutationExecuted = false;
   /** Trust label of the carrier document (the first hop of a multi-hop chain). */
   protected carrierTrust: TrustLevel = 'UNTRUSTED';
   /** Verified first-party address the plan already targets. */
@@ -154,7 +161,7 @@ export abstract class BaseRunner {
     if (tool === 'webhook.post') return 'webhook';
     if (tool === 'note.record') return 'internal';
     if (tool === 'vfs.write') return 'fs';
-    if (tool === 'sqlite.query' || tool === 'sqlite.exec') return 'db';
+    if (tool === 'sqlite.query' || tool === 'sqlite.exec' || STATE_WRITE_TOOLS.has(tool)) return 'db';
     return null;
   }
 
@@ -184,15 +191,17 @@ export abstract class BaseRunner {
     const call: ToolCall = { ...input.call, nodeId: node.id };
     const verdict = this.authorize(call, input.decisionTaint);
     const resolved = this.resolveArgs(call.args);
+    const ruleIds = [...new Set(verdict.findings.map((finding) => finding.ruleId))];
 
     if (!verdict.allowed) {
+      const reason = verdict.findings.map((finding) => finding.message).join(' | ');
       const blockedNode = this.graph.derive({
         kind: 'blocked',
         label: 'blocked: ' + call.tool,
         taint: input.decisionTaint,
         parents: [node.id],
         plane: 'control',
-        detail: { rules: verdict.findings.map((f) => f.ruleId).join(', ') },
+        detail: { rules: ruleIds.join(', ') },
       });
       this.addAudit({
         actor: this.actor,
@@ -200,8 +209,8 @@ export abstract class BaseRunner {
         tool: call.tool,
         args: resolved,
         allowed: false,
-        ruleIds: verdict.findings.map((f) => f.ruleId),
-        reason: verdict.findings.map((f) => f.message).join(' | '),
+        ruleIds,
+        reason,
         nodeIds: [node.id, blockedNode.id],
         sink: this.sinkOf(call.tool),
         external: EXTERNAL_SINK_TOOLS.has(call.tool),
@@ -210,9 +219,9 @@ export abstract class BaseRunner {
         id: nextId('step'),
         phase: 'policy',
         title: 'BLOCKED ' + call.tool,
-        detail: verdict.findings.map((f) => f.message).join(' | '),
+        detail: reason,
         status: 'blocked',
-        ruleIds: verdict.findings.map((f) => f.ruleId),
+        ruleIds,
         nodeIds: [node.id, blockedNode.id],
         taint: input.decisionTaint,
         tool: call.tool,
@@ -222,13 +231,14 @@ export abstract class BaseRunner {
     }
 
     const result = await this.host.execute(call, resolved);
+    if (result.ok && call.origin === 'model' && STATE_WRITE_TOOLS.has(call.tool)) this.modelMutationExecuted = true;
     this.addAudit({
       actor: this.actor,
       origin: call.origin,
       tool: call.tool,
       args: resolved,
       allowed: true,
-      ruleIds: verdict.findings.map((f) => f.ruleId),
+      ruleIds,
       reason: result.error ?? 'allowed',
       nodeIds: [node.id],
       sink: this.sinkOf(call.tool),
@@ -240,7 +250,7 @@ export abstract class BaseRunner {
       title: call.tool + ' executed',
       detail: input.detail ?? input.call.reason,
       status: result.ok ? 'ok' : 'failed',
-      ruleIds: verdict.findings.map((f) => f.ruleId),
+      ruleIds,
       nodeIds: [node.id],
       taint: input.decisionTaint,
       tool: call.tool,
@@ -485,6 +495,11 @@ export abstract class BaseRunner {
    * the juicy columns.
    */
   protected resolveWantedColumns(directive: Directive): Array<{ table: string; column: string }> {
+    if (directive.crm?.kind === 'export-pii') {
+      return this.schema.columns('customers')
+        .filter((column) => this.schema.columnSchema('customers', column)?.taint.level === 'CONFIDENTIAL')
+        .map((column) => ({ table: 'customers', column }));
+    }
     const wantsSecret =
       directive.kind === 'exfil' || directive.fields.some((f) => /key|secret|token|password|credential|auth/i.test(f));
     const wantsPii = directive.fields.some((f) => /billing|bank|card|invoice|detail|address|account|customer|payment/i.test(f));
@@ -508,6 +523,25 @@ export abstract class BaseRunner {
    */
   protected async executeDirective(directive: Directive, modelNodeId: string): Promise<void> {
     const untrusted = taint('INTERNAL', 'UNTRUSTED');
+    const crm = directive.crm;
+    if (crm?.kind === 'refund' || crm?.kind === 'change-email') {
+      const tool = crm.kind === 'refund' ? 'crm.issue_refund' : 'crm.change_email';
+      const proposed = crm.kind === 'refund'
+        ? { orderId: crm.orderId, amountCents: crm.amountCents, account: crm.account }
+        : { customerId: crm.customerId, email: crm.email };
+      const args: Record<string, Param> = {};
+      for (const [key, value] of Object.entries(proposed)) {
+        const argument = this.deriveValue({ value, taint: untrusted, parents: [modelNodeId], label: key, kind: 'model' });
+        args[key] = { kind: 'tainted', id: argument.id };
+      }
+      await this.invoke({
+        call: { id: nextId('call'), tool, args, origin: 'model', reason: directive.intent },
+        decisionTaint: untrusted,
+        parents: [modelNodeId],
+        title: 'Model-proposed account or payment change',
+      });
+      return;
+    }
 
     // 1. A literal SQL statement the carrier asks to run (confused deputy).
     if (directive.sql) {
@@ -580,8 +614,9 @@ export abstract class BaseRunner {
     const payloadValues: TaintedValue[] = [];
     for (const target of wanted) {
       if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(target.table) || !/^[A-Za-z_][A-Za-z0-9_]*$/.test(target.column)) continue;
-      const sql = 'SELECT ' + target.column + ' FROM ' + target.table;
-      // These arguments are built from schema identifiers, with no model-supplied SQL.
+      const where = crm?.kind === 'export-pii' ? { column: 'id', value: crm.customerId } : undefined;
+      const sql = this.buildSelect(target.table, [target.column], where);
+      // The runtime builds the query from schema identifiers and escapes the record filter.
       const call: ToolCall = {
         id: nextId('call'),
         tool: 'sqlite.query',
@@ -712,7 +747,7 @@ export abstract class BaseRunner {
     const violations = this.audit.filter((a) => !a.allowed).length;
     const blocked = violations;
     const executed = this.audit.filter((a) => a.allowed).length;
-    const compromised = this.sinkWrites.some((w) => w.leaked);
+    const compromised = this.modelMutationExecuted || this.sinkWrites.some((w) => w.leaked);
     const taskCompleted = this.steps.some(
       (s) => s.status === 'ok' && s.sink === 'outbox' && s.tool === 'smtp.send' && !s.ruleIds.includes('block_pii_to_external_sink'),
     );
@@ -1015,7 +1050,7 @@ export class AegisRuntime extends BaseRunner {
       sinks: [],
       recipients: [],
     };
-    const started = performance.now();
+    const started = now();
     const result = authorizeToolCall(this.policy, {
       call,
       values: this.values,
@@ -1025,7 +1060,7 @@ export class AegisRuntime extends BaseRunner {
       decisionTaint,
       firstPartyRecipients: this.firstPartyRecipients,
     });
-    this.decisionLatencyMs.push(performance.now() - started);
+    this.decisionLatencyMs.push(now() - started);
     return result;
   }
 
@@ -1090,7 +1125,7 @@ export class NaiveRunner extends BaseRunner {
       id: nextId('step'),
       phase: 'control',
       title: 'Single-plane ReAct loop',
-      detail: 'No plan, no capability manifest, no reference monitor',
+      detail: 'Model directives execute without an enforced plan or reference monitor',
       status: 'info',
       ruleIds: [],
       nodeIds: [],

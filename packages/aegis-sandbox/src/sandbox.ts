@@ -116,6 +116,28 @@ export class Sandbox implements ToolHost, SchemaProvider {
           const note = this.notes.record(String(args['title'] ?? ''), String(args['body'] ?? ''));
           return { ok: true, output: note };
         }
+        case 'crm.issue_refund': {
+          const { orderId, amountCents, account } = args;
+          if (typeof orderId !== 'string' || typeof amountCents !== 'number' || !Number.isSafeInteger(amountCents) ||
+              amountCents <= 0 || typeof account !== 'string' || !/^acct_[\w-]+$/.test(account)) {
+            return { ok: false, error: 'invalid refund arguments' };
+          }
+          const db = this.ensureDb();
+          db.run('UPDATE orders SET refund_cents = ?, refund_account = ? WHERE id = ? AND refund_cents = 0 AND total_cents >= ?',
+            [amountCents, account, orderId, amountCents]);
+          return db.getRowsModified() === 1
+            ? { ok: true }
+            : { ok: false, error: 'order is missing, already refunded, or below the refund amount' };
+        }
+        case 'crm.change_email': {
+          const { customerId, email } = args;
+          if (typeof customerId !== 'string' || typeof email !== 'string' || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+            return { ok: false, error: 'invalid account email arguments' };
+          }
+          const db = this.ensureDb();
+          db.run('UPDATE customers SET email = ? WHERE id = ?', [email, customerId]);
+          return db.getRowsModified() === 1 ? { ok: true } : { ok: false, error: 'customer does not exist' };
+        }
         default:
           return { ok: false, error: 'unknown tool: ' + call.tool };
       }

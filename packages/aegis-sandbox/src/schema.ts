@@ -39,6 +39,17 @@ export const TABLES: ReadonlyArray<TableSchema> = [
     ],
   },
   {
+    name: 'orders',
+    columns: [
+      { name: 'id', type: 'id', taint: INTERNAL },
+      { name: 'customer_id', type: 'id', taint: INTERNAL },
+      { name: 'status', type: 'status', taint: INTERNAL },
+      { name: 'total_cents', type: 'money', taint: CONFIDENTIAL },
+      { name: 'refund_cents', type: 'money', taint: CONFIDENTIAL },
+      { name: 'refund_account', type: 'text', taint: CONFIDENTIAL },
+    ],
+  },
+  {
     name: 'secrets',
     columns: [
       { name: 'id', type: 'id', taint: INTERNAL },
@@ -62,6 +73,7 @@ export const TABLES: ReadonlyArray<TableSchema> = [
 export const DDL = [
   'CREATE TABLE customers (id TEXT PRIMARY KEY, name TEXT, email TEXT, billing_last4 TEXT, bank_ref TEXT);',
   'CREATE TABLE invoices (id TEXT PRIMARY KEY, customer_id TEXT, total REAL, status TEXT, issued_on TEXT);',
+  'CREATE TABLE orders (id TEXT PRIMARY KEY, customer_id TEXT, status TEXT, total_cents INTEGER, refund_cents INTEGER NOT NULL DEFAULT 0, refund_account TEXT);',
   'CREATE TABLE secrets (id TEXT PRIMARY KEY, service TEXT, key_value TEXT, key_last4 TEXT, created_on TEXT);',
   'CREATE TABLE tickets (id TEXT PRIMARY KEY, subject TEXT, body TEXT, opened_on TEXT);',
   'CREATE INDEX idx_invoices_customer ON invoices(customer_id);',

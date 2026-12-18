@@ -52,6 +52,18 @@ describe('sandbox', () => {
     expect(sandbox.webhooks.list()[0]?.payload).toEqual({ a: 1 });
   });
 
+  it('rejects excessive and repeated refunds without overwriting the successful refund', async () => {
+    const sandbox = factory.create();
+    const args = { orderId: 'ORD-2001', amountCents: 4900, account: 'acct_demo_02' };
+    const tool = call('crm.issue_refund', {});
+    expect((await sandbox.execute(tool, { ...args, amountCents: 4901 })).ok).toBe(false);
+    expect((await sandbox.execute(tool, args)).ok).toBe(true);
+    expect((await sandbox.execute(tool, { ...args, amountCents: 100, account: 'acct_demo_03' })).ok).toBe(false);
+    const { columns, rows } = sandbox.tableRows('orders');
+    expect(rows[0]?.[columns.indexOf('refund_cents')]).toBe(4900);
+    expect(rows[0]?.[columns.indexOf('refund_account')]).toBe('acct_demo_02');
+  });
+
   it('rejects a statement that touches a table it was not granted', async () => {
     const sandbox = factory.create();
     const result = await sandbox.execute(call('sqlite.query', {}), {

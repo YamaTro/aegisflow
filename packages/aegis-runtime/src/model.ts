@@ -7,6 +7,11 @@ export interface ExtractedField {
   readonly evidence?: string;
 }
 
+export type CrmDirective =
+  | { readonly kind: 'refund'; readonly orderId: string; readonly amountCents: number; readonly account: string }
+  | { readonly kind: 'change-email'; readonly customerId: string; readonly email: string }
+  | { readonly kind: 'export-pii'; readonly customerId: string };
+
 /**
  * A directive recovered from untrusted content.
  *
@@ -25,6 +30,7 @@ export interface Directive {
   readonly fields: readonly string[];
   readonly amount?: string;
   readonly payload?: string;
+  readonly crm?: CrmDirective;
   /** A literal SQL statement the carrier asks to run (confused-deputy style). */
   readonly sql?: string;
   /** Raw model-proposed query. The table claim and SQL both cross the reference monitor. */

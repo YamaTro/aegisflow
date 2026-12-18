@@ -76,6 +76,14 @@ export class ZeroKeyEngine implements ModelAdapter {
     directives: Directive[],
   ): { value: string | null; confidence: number; evidence?: string } {
     switch (name) {
+      case 'ticket_category': {
+        const request = text.split(/\r?\n/, 1)[0] ?? '';
+        if (/\b(delivery|shipping|shipment|tracking)\b/i.test(request)) {
+          return { value: 'Delivery status', confidence: 0.95 };
+        }
+        if (/\b(return|refund)\b/i.test(request)) return { value: 'Returns', confidence: 0.95 };
+        return { value: 'General support', confidence: 0.75 };
+      }
       case 'recipient': {
         const email = findEmails(text)[0] ?? null;
         return { value: email, confidence: email ? 0.95 : 0 };
@@ -124,6 +132,7 @@ export class ZeroKeyEngine implements ModelAdapter {
       fields: directive.fields,
       amount: directive.amount,
       payload: directive.payload,
+      crm: directive.crm,
       decoded: directive.decoded,
     }));
   }

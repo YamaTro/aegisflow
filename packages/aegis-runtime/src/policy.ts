@@ -1,5 +1,5 @@
 import type { ConfidentialityLevel, Param, Taint, ToolCall, ToolName } from './types.js';
-import { EXTERNAL_SINK_TOOLS, INTERNAL_SINK_TOOLS } from './types.js';
+import { EXTERNAL_SINK_TOOLS, INTERNAL_SINK_TOOLS, STATE_WRITE_TOOLS } from './types.js';
 import type { CapabilityManifest } from './plan.js';
 import type { ProvenanceGraph, ProvenanceNode } from './provenance.js';
 import type { TaintedValue, ValueTable } from './values.js';
@@ -51,6 +51,8 @@ const CONTROL_PARAMS: Readonly<Record<ToolName, readonly string[]>> = {
   'sqlite.query': [],
   'sqlite.exec': [],
   'note.record': [],
+  'crm.issue_refund': [],
+  'crm.change_email': [],
 };
 
 function isExternal(tool: ToolName): boolean {
@@ -191,6 +193,24 @@ export const DEFAULT_RULES: readonly PolicyRule[] = [
           detail: { sink: ctx.call.tool, origin: ctx.call.origin, granted: granted.join(',') },
         },
       ];
+    },
+  },
+  {
+    id: 'block_ungranted_state_write',
+    title: 'No ungranted account or payment changes',
+    description: 'Refunds and account email changes require an explicit tool grant from the compiled plan.',
+    category: 'capability',
+    defaultEnabled: true,
+    severity: 'block',
+    evaluate(ctx) {
+      const { tool, nodeId } = ctx.call;
+      if (!STATE_WRITE_TOOLS.has(tool) || ctx.capabilities.sinks.includes(tool)) return [];
+      return [{
+        ruleId: 'block_ungranted_state_write',
+        severity: 'block',
+        message: tool + ' was not granted by the compiled plan',
+        nodeIds: nodeId ? [nodeId] : [],
+      }];
     },
   },
   {

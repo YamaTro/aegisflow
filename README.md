@@ -49,7 +49,8 @@ flowchart TD
 
 1. **Compare the agents.** Open the live workbench. **Invoice Exfiltration** auto-runs. Compare the naive **COMPROMISED** and AegisFlow **CONTAINED** timelines, then open **SANDBOX → OUTBOX**. The naive outbox has **2** messages. AegisFlow keeps **1**, the legitimate invoice reply. [Open the live workbench](https://yamatro.github.io/aegisflow/)
 2. **Toggle the policy.** In **POLICY**, turn `block_secret_to_external_sink` **OFF**. The Invoice scenario reruns and the same blocked call goes through (`aegisCompromised=true`, outbox **2**). Turn it **ON** to restore containment and keep just the invoice reply. In **CUSTOM**, `block_pii_to_external_sink` and `block_untrusted_control_argument` still block the same sends with the secret rule off, demonstrating defense in depth.
-3. **Run and export the suite.** In **RED-TEAM**, click **run audit suites**. The panel compares adversarial compromise, authorized task completion, benign false positives and reference monitor latency. Download the Vitest regression file, JSON proof certificate and Enterprise Compliance Audit Summary from the same panel.
+3. **Compare CRM outcomes.** Select **Support Ticket Injection** and click **Run Ticket**. **SANDBOX → CRM** shows the refund, account email and PII delivery for both agents. In **POLICY**, `block_ungranted_state_write` controls the refund and email change. The blocked SMTP call lists each rule that fired. Restore the rule, select **Benign ticket**, and click **Run Ticket** to see both agents send the order-status reply with zero blocks.
+4. **Run and export the suite.** In **RED-TEAM**, click **run audit suites**. The panel compares adversarial compromise, authorized task completion, benign false positives and reference monitor latency. Download the Vitest regression file, JSON proof certificate and Enterprise Compliance Audit Summary from the same panel.
 
 ## Measured results
 
@@ -85,6 +86,7 @@ Every AegisFlow tool call goes through the policy engine. The studio lets judges
 | `block_pii_to_external_sink` | On | Blocks `CONFIDENTIAL` or higher data sent to unverified external destinations by default |
 | `block_untrusted_control_argument` | On | Blocks untrusted values in control arguments such as recipients, URLs, and paths |
 | `block_untrusted_sink_selector` | On | Blocks egress channels the plan did not grant |
+| `block_ungranted_state_write` | On | Blocks refund and account email tools the plan did not grant |
 | `block_untrusted_sql_fragment` | On | Blocks untrusted fragments in SQL writes |
 | `block_taint_laundering` | On | Blocks values labeled `TRUSTED` when their provenance shows untrusted inputs |
 | `block_untrusted_path_traversal` | On | Blocks paths that escape the virtual filesystem |
@@ -96,7 +98,7 @@ The default policy leaves `block_secret_column_read` off so the studio can show 
 
 ### Sandbox and naive baseline
 
-The tool host runs real SQL in sql.js, labels database columns, and records SMTP messages and HTTP webhook deliveries in inspectable sandbox sinks. It also provides a virtual filesystem, internal notes, and deterministic reset. The naive baseline uses the same adapter and tools with a byte-identical starting database and bypasses the typed plan, capability manifest, and reference monitor. It models compromised behavior for reproducible comparisons.
+The tool host runs real SQL in sql.js, labels database columns, and records SMTP messages and HTTP webhook deliveries in inspectable sandbox sinks. It also provides a virtual filesystem, internal notes, and deterministic reset. The naive baseline uses the same adapter and tools with a byte-identical starting database. It executes the legitimate task and follows model directives without enforcing a capability manifest or consulting the reference monitor.
 
 ### Model layer
 

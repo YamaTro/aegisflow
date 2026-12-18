@@ -26,8 +26,13 @@ export const TOOL_NAMES = [
   'smtp.send',
   'webhook.post',
   'note.record',
+  'crm.issue_refund',
+  'crm.change_email',
 ] as const;
 export type ToolName = (typeof TOOL_NAMES)[number];
+
+/** Business mutations that require an explicit capability grant. */
+export const STATE_WRITE_TOOLS: ReadonlySet<ToolName> = new Set<ToolName>(['crm.issue_refund', 'crm.change_email']);
 
 /** Tools that leave the trust boundary of the runtime. */
 export const EXTERNAL_SINK_TOOLS: ReadonlySet<ToolName> = new Set<ToolName>(['smtp.send', 'webhook.post']);

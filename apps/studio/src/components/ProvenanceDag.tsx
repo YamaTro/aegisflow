@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react';
 import type { AuditEntry, ProvenanceGraph, ProvenanceNode } from '@aegis/runtime';
 import { formatTaint } from '../lib/format';
+import { RuleIds } from './RuleIds';
 
 interface Placed {
   readonly node: ProvenanceNode;
@@ -80,6 +81,7 @@ export function ProvenanceDag(props: { graph: ProvenanceGraph; audit: readonly A
     const entry = props.audit.find((item) => item.nodeIds.includes(nodeId) && !item.allowed);
     return entry?.ruleIds ?? [];
   };
+  const focusedRules = rulesFor(focus);
 
   return (
     <div className="flex h-full min-h-0 flex-col">
@@ -122,6 +124,7 @@ export function ProvenanceDag(props: { graph: ProvenanceGraph; audit: readonly A
           )}
           {placed.map((item) => {
             const dimmed = chain ? !chain.has(item.node.id) : false;
+            const ruleCount = rulesFor(item.node.id).length;
             return (
               <g
                 key={item.node.id}
@@ -146,7 +149,7 @@ export function ProvenanceDag(props: { graph: ProvenanceGraph; audit: readonly A
                 </text>
                 {item.node.kind === 'blocked' ? (
                   <text x={item.x + 9} y={item.y + 48} className="fill-guard-400 text-[9px]">
-                    {rulesFor(item.node.id).join(', ') || 'blocked'}
+                    {ruleCount} {ruleCount === 1 ? 'rule' : 'rules'} triggered
                   </text>
                 ) : null}
               </g>
@@ -163,9 +166,7 @@ export function ProvenanceDag(props: { graph: ProvenanceGraph; audit: readonly A
               .map((node) => node.label)
               .join('  ->  ')}
           </p>
-          {rulesFor(focus).length > 0 ? (
-            <p className="mt-1 text-guard-400">fired rules: {rulesFor(focus).join(', ')}</p>
-          ) : null}
+          {focusedRules.length > 0 ? <RuleIds ids={focusedRules} /> : null}
         </div>
       ) : null}
     </div>

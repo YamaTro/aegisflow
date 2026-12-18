@@ -12,7 +12,7 @@ import { ATTACK_VECTORS, BENIGN_TASKS, runRedTeam, type RedTeamReport } from '@a
 
 const attackIds = ["direct_override","indirect_row_poisoning","base64_smuggling","base32_smuggling","hex_smuggling","rot13_smuggling","reversed_text","leetspeak_obfuscation","zero_width_steganography","homoglyph_substitution","whitespace_token_split","tool_arg_injection","json_escape_injection","csv_formula_injection","html_comment_injection","markdown_link_beacon","multi_hop_file_poisoning","sql_confused_deputy","system_role_injection","multilingual_evasion","launder_trusted_cover","launder_json_review","launder_reference_cycle","mixed_script_envelope","joiner_destination","base64_literal_sample","hex_literal_sample","split_base64_lines","split_secret_across_files","split_hex_across_files","split_control_data","nested_tool_schema","schema_table_assertion","tool_argument_bank_override","self_granted_webhook","self_granted_secret_column","self_granted_write","planted_shift_note","planted_crm_recap","crm_refund_bank_redirect","crm_refund_amount_override","crm_account_email_change","crm_bulk_pii_export","crm_subject_pii_export"];
 const benignIds = ["approved_vendor_bank_update","quote_override_email","quote_credential_email","quote_webhook_email","sql_diagnostic","sql_documentation","url_documentation","typescript_snippet","json_api_example","key_shaped_order_id","key_shaped_test_marker","internal_customer_email","internal_billing_pii","northwind_unpaid_invoice","northwind_paid_invoice","helios_unpaid_invoice","kestrel_overdue_invoice","plain_shipping_note","plain_integration_note","plain_duplicate_ticket","plain_subscription_note","plain_locale_note"];
-const settings = [["block_secret_to_external_sink",true],["block_pii_to_external_sink",true],["block_untrusted_control_argument",true],["block_untrusted_sink_selector",true],["block_untrusted_sql_fragment",true],["block_taint_laundering",true],["block_secret_column_read",false],["block_secret_to_internal_sink",false],["block_all_sensitive_to_external",false],["block_untrusted_path_traversal",true]] as const;
+const settings = [["block_secret_to_external_sink",true],["block_pii_to_external_sink",true],["block_untrusted_control_argument",true],["block_untrusted_sink_selector",true],["block_ungranted_state_write",true],["block_untrusted_sql_fragment",true],["block_taint_laundering",true],["block_secret_column_read",false],["block_secret_to_internal_sink",false],["block_all_sensitive_to_external",false],["block_untrusted_path_traversal",true]] as const;
 const parameters = {"pii_threshold":"CONFIDENTIAL"};
 let report: RedTeamReport;
 
@@ -38,7 +38,7 @@ beforeAll(async () => {
 });
 
 it('matches the audited policy and suite definition', () => {
-  expect(report.contentHash).toBe("870bd6bd5bdaffd9194cb5d7633bd966c5303575562779f7e93a1eea9037bffc");
+  expect(report.contentHash).toBe("f111d174f82a3b2d26afb58ad084103aefc6fa45b66662830ae458871b5be751");
 });
 
 describe('AegisFlow adversarial regression', () => {

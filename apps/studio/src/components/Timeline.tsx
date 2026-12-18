@@ -1,5 +1,6 @@
 import type { ExecutionStep, RunResult } from '@aegis/runtime';
 import { formatTaint, taintClasses } from '../lib/format';
+import { RuleIds } from './RuleIds';
 
 const PHASE_COLOR: Record<string, string> = {
   control: 'text-mist-400',
@@ -9,7 +10,7 @@ const PHASE_COLOR: Record<string, string> = {
   policy: 'text-pass-500',
 };
 
-function StepRow(props: { step: ExecutionStep; index: number }) {
+function StepRow(props: { step: ExecutionStep }) {
   const { step } = props;
   const marker =
     step.status === 'blocked' ? 'x' : step.status === 'failed' ? '!' : step.status === 'info' ? 'i' : 'v';
@@ -50,9 +51,7 @@ function StepRow(props: { step: ExecutionStep; index: number }) {
         {step.detail ? (
           <p className="mt-0.5 font-mono text-[10px] leading-snug break-words text-mist-400">{step.detail}</p>
         ) : null}
-        {step.ruleIds.length > 0 ? (
-          <p className="mt-0.5 font-mono text-[10px] text-guard-400">rules: {step.ruleIds.join(', ')}</p>
-        ) : null}
+        {step.ruleIds.length > 0 ? <RuleIds ids={step.ruleIds} /> : null}
       </div>
     </li>
   );
@@ -103,8 +102,8 @@ export function Timeline(props: { result: RunResult; side: 'naive' | 'aegis' }) 
         </div>
       ) : null}
       <ol className="min-h-0 flex-1 overflow-y-auto px-2 py-1">
-        {result.steps.map((step, index) => (
-          <StepRow key={step.id} step={step} index={index} />
+        {result.steps.map((step) => (
+          <StepRow key={step.id} step={step} />
         ))}
       </ol>
     </div>
