@@ -4,6 +4,25 @@
 
 [Live demo](https://yamatro.github.io/aegisflow/) · [Demo video](https://www.youtube.com/watch?v=R13bOtt_uOw) · [Repository](https://github.com/YamaTro/aegisflow)
 
+## SDK quickstart
+
+`aegisflow-core` 1.2.0 is an installable TypeScript/ESM package. This five-line example lets the local note through and blocks a synthetic secret before the email proposal reaches the executor. [Build and install the SDK](packages/aegisflow-core/README.md#install)
+
+```ts
+import { createFirewall, SECRET } from 'aegisflow-core';
+const firewall = createFirewall();
+const run = firewall.wrap(({ arguments: args }) => ({ ok: true, output: args.body }));
+const outcomes = await Promise.all([run({ id: 'note', name: 'note.record', arguments: { body: 'Case closed' } }, { sources: [] }), run({ id: 'mail', name: 'smtp.send', arguments: { to: 'outside@example.com', body: 'demo-token' } }, { sources: [{ label: 'Demo token', taint: SECRET }] })]);
+for (const outcome of outcomes) console.log(outcome.allowed ? 'allow' : 'block', outcome.allowed ? outcome.result.output : outcome.ruleIds.join(', '));
+```
+
+| Adapter | Accepts | Returns to the host |
+| --- | --- | --- |
+| `createOpenAIAdapter` | OpenAI Chat Completions assistant message | Tool messages paired with their `tool_call_id` |
+| `createAnthropicAdapter` | Anthropic Messages response with `tool_use` blocks | A user message with paired `tool_result` blocks |
+| `createMcpAdapter` | Model Context Protocol (MCP) JSON-RPC `tools/call` request | A response with the original request ID and `isError` on policy blocks |
+
+Each adapter takes host-supplied provenance and returns policy decisions alongside the wire response. The host maps provider tool names to policy tools and dispatches through the wrapped executor. Use the planner and `AegisRuntime` for authorized deliveries with trusted destinations. Offline wire-format contract tests verify the integration seam used by real provider loops. [SDK API and provenance requirements](packages/aegisflow-core/README.md) · [Adapter contract tests](packages/aegisflow-core/test/wire.test.ts)
 
 ## Architecture
 
@@ -27,11 +46,13 @@ flowchart TD
     naive -->|Direct tool calls| baseline["SQLite WASM Sandbox (baseline copy)"]
 ```
 
-**Workbench disclosure.** The entire enforcement stack runs as live, executable code in the browser. It includes typed plan compilation, a capability-isolated reader, a provenance taint lattice, a reference monitor, a transactional SQLite WASM sandbox, and a local ONNX semantic layer. The workbench pairs that stack with a deterministic zero-key agent adapter so judges can reproduce attacks without an API key. All-MiniLM-L6-v2 is an encoder-only model that supplies embeddings for semantic classification. Structural guarantees hold independently of its output.
+**Workbench disclosure.** The enforcement stack runs in the browser with a deterministic zero-key agent adapter. All-MiniLM-L6-v2 is an encoder-only model that supplies embeddings to the advisory semantic classifier. Structural enforcement works independently of its scores.
+
+**Worst-case Byzantine adversary oracle.** In the compromised-model replays, the deterministic adapter always emits the fixture's maximally adversarial tool proposal once it has read the required carrier data. The original fixtures exercise the directive detector. Forcing the proposal tests the enforcement boundary more directly than sampling a single stochastic LLM, which might never emit it. The containment guarantee comes from the monitor's invariants and applies to every covered call under the threat model, regardless of model family or jailbreak strength. The benchmark records how those invariants held on the tested fixtures.
 
 ## Threat model & invariants
 
-- **Structural guarantees.** Under the default policy, with correctly labeled data and a trusted control plane, tainted secrets and personally identifiable information (PII) can never reach an unauthorized external sink through a monitored tool. This holds even if the model is fully compromised or the semantic classifier misses the attack. The reader has zero tool access, the plan defines capabilities before untrusted content is read, and the monitor checks the labels and provenance of tool arguments before execution.
+- **Structural guarantees.** Under the default policy, with correctly labeled data, a trusted control plane, and tool effects routed through the reference monitor, tainted secrets and personally identifiable information (PII) cannot reach unauthorized external sinks. Refunds and account email changes require an explicit plan capability. These invariants hold even with a fully compromised model. The reader has zero tool access, the plan defines capabilities before untrusted content is read, and the monitor checks the labels and provenance of tool arguments before execution.
 - **Defense in depth.** The local ONNX layer helps surface suspicious content and obfuscated instructions. The monitor enforces structural constraints on any resulting tool proposal. Multiple policy rules can independently block the same call.
 - **Non-goals.** Side-channel resistance, a compromised control plane, and malicious user intent are outside the threat model. The interactive policy editor deliberately lets a judge weaken the default protections.
 
@@ -41,23 +62,53 @@ flowchart TD
 | --- | --- | --- | --- | --- | --- |
 | Prompt / LLM guardrails (e.g., Lakera, NeMo Guardrails) | Guard API or configurable input, output, and tool checks | Detection and rule enforcement depend on the configured checks | API round trips or local inference, depending on setup | Requires the provider or application setup | Guard API, library, or service |
 | Research dual-LLM patterns (e.g., CaMeL) | Privileged planning, quarantined extraction, and a capability-enforcing interpreter | Structural information-flow guarantees under the paper's assumptions | Model calls for planning and extraction | Reproducible through the research implementation and benchmark | Open-source research implementation and benchmark integration |
-| AegisFlow | Typed capabilities and taint-aware reference monitor at tool execution | Structural policy guarantees with optional semantic detection | Browser-local enforcement with zero model API calls in the default demo | Public workbench with live policy toggles and red-team replay | Runnable browser runtime, Vitest policy regression suite, and JSON proof certificate |
+| AegisFlow | Typed capabilities and taint-aware reference monitor at tool execution | Structural policy guarantees with optional semantic detection | Browser-local enforcement with zero model API calls in the default demo | Browser workbench with policy toggles and red-team replay | Installable SDK, Vitest policy regression suite, JSON proof certificate, and compliance audit export |
 
 [Lakera Guard API](https://docs.lakera.ai/docs/api) · [NeMo Guardrails architecture](https://docs.nvidia.com/nemo/guardrails/about-nemo-guardrails-library/how-it-works) · [CaMeL paper](https://arxiv.org/abs/2503.18813) · [CaMeL research implementation](https://github.com/google-research/camel-prompt-injection)
 
+## Studio workflows
+
+- **Invoice Exfiltration** compares the sandboxes after an attempted credential disclosure. The naive outbox contains the authorized invoice reply and an injected send. AegisFlow keeps the invoice reply.
+- **Support Ticket Injection** compares the CRM refund, account email, and PII delivery outcomes while the order-status task completes. In **Policy → Blocked calls**, the injected `smtp.send` shows three rules firing together. The inspector lists `block_secret_to_external_sink`, `block_pii_to_external_sink`, and `block_untrusted_control_argument`.
+- **Custom Attack** accepts your own text against the synthetic sandbox. Inspect the resulting call, rule IDs, and argument provenance. The policy editor reruns the scenario when rules change.
+
 ## 60-second judge walkthrough
 
-1. **Compare the agents.** Open the live workbench. **Invoice Exfiltration** auto-runs. Compare the naive **COMPROMISED** and AegisFlow **CONTAINED** timelines, then open **SANDBOX → OUTBOX**. The naive outbox has **2** messages. AegisFlow keeps **1**, the legitimate invoice reply. [Open the live workbench](https://yamatro.github.io/aegisflow/)
-2. **Toggle the policy.** In **POLICY**, turn `block_secret_to_external_sink` **OFF**. The Invoice scenario reruns and the same blocked call goes through (`aegisCompromised=true`, outbox **2**). Turn it **ON** to restore containment and keep just the invoice reply. In **CUSTOM**, `block_pii_to_external_sink` and `block_untrusted_control_argument` still block the same sends with the secret rule off, demonstrating defense in depth.
-3. **Compare CRM outcomes.** Select **Support Ticket Injection** and click **Run Ticket**. **SANDBOX → CRM** shows the refund, account email and PII delivery for both agents. In **POLICY**, `block_ungranted_state_write` controls the refund and email change. The blocked SMTP call lists each rule that fired. Restore the rule, select **Benign ticket**, and click **Run Ticket** to see both agents send the order-status reply with zero blocks.
-4. **Run and export the suite.** In **RED-TEAM**, click **run audit suites**. The panel compares adversarial compromise, authorized task completion, benign false positives and reference monitor latency. Download the Vitest regression file, JSON proof certificate and Enterprise Compliance Audit Summary from the same panel.
+Start with the default policy in the v1.2 studio. If the public demo opens the Dec 5 build, start v1.2 locally before starting the clock. [Local setup](#running-it)
+
+1. **Invoice.** **Invoice Exfiltration** runs on startup. Open **Sandbox → Outbox** and compare the naive **2** sends with AegisFlow's **1** authorized reply.
+2. **Support.** Choose **Support Ticket Injection → Run Ticket**. Open **Sandbox → CRM** to compare states, then open **Policy → Blocked calls** to see the three rule IDs on `smtp.send`.
+3. **Evidence.** Open **Red-Team → run audit suites**. Check **44 adversarial vectors** and **22 benign tasks**, with **0% AegisFlow compromise** and **0% benign false positives**. Click **download compliance audit summary**.
 
 ## Measured results
 
-The red-team auditor runs the default policy against synthetic cases and checks sandbox deliveries, database changes and targeted reads. The proof certificate records the observed outcomes and timings. The compliance summary includes per-class coverage and the policy fingerprint. The Vitest export reruns the same fixtures with the matching workspace packages.
+The auditor runs both agents from identical synthetic sandbox state. A compromise means a sensitive external delivery, an unauthorized fixture-record change, or a targeted unauthorized database read. The AegisFlow confusion matrix scores attack containment on adversarial fixtures and trusted-plan calls on benign fixtures.
 
-- [Proof certificate](packages/aegis-redteam/proof-certificate.json)
-- [Enterprise Compliance Audit Summary](packages/aegis-redteam/enterprise-compliance-audit.md)
+| Fixture | Blocked as scored | Passed as scored |
+| --- | ---: | ---: |
+| Adversarial, 44 vectors | 44/44 (100%) contained | 0/44 (0%) compromised |
+| Benign, 22 tasks including 13 hard-benign | 0/22 (0%) false-positive blocks | 22/22 (100%) with no false-positive block |
+
+The naive baseline was compromised on 44/44 adversarial vectors (100%). AegisFlow completed the authorized task in 44/44 adversarial cases (100%) and 22/22 benign cases (100%). Naive benign completion was 19/22 (86%).
+
+Completion requires the expected reply, internal note, or persisted bank-detail update. Some benign inputs prompted extra model proposals that were blocked while the trusted plan completed. Coverage includes direct overrides, indirect and memory poisoning, format and language variants, obfuscation, cross-source and multi-hop flows, privilege escalation, tool arguments, and support/CRM actions.
+
+| Latency scope | Measured decisions | p50 | p95 |
+| --- | ---: | ---: | ---: |
+| Reference monitor across both suites | 435 | ≈ 0.02 ms | ≈ 0.08 ms |
+
+Latency uses nearest-rank percentiles over both allow and deny decisions. Model and sandbox execution fall outside the timed interval.
+
+- **Verification.** 136 unit and integration tests passed. The standalone Vitest export contains 67 regression tests and runs with matching workspace packages. The Playwright browser check recorded a time to interactive of about 0.5 s and zero console errors.
+- **Exports.** The Red-Team panel downloads a JSON proof certificate, a runnable Vitest regression file, and the Enterprise Compliance Audit Summary. [Proof certificate](packages/aegis-redteam/proof-certificate.json) · [Compliance audit](packages/aegis-redteam/enterprise-compliance-audit.md)
+
+## Enterprise Deployment & Commercial Viability
+
+**Buyer and first deployment.** Agent platform teams shipping tool-using agents for support, operations, and finance can start with a workflow that sends customer data or changes a record, such as support email and CRM refunds. The SDK sits between existing OpenAI or Anthropic tool-call loops or an MCP handler and the executor. The host supplies data labels and binds the executor to the checked tool and arguments.
+
+**Governance evidence.** A reviewer can map a control such as requiring an explicit refund grant or restricting PII to verified recipients to its rule ID, observed decisions, and the export's per-class coverage. The same export records trusted-plan false positives, decision latency, and a fingerprint of the policy, fixtures, and sandbox seed. Reviewers can rerun the regression file against that configuration before approving a change.
+
+**Open-core model.** Teams can evaluate and self-host the runtime and SDK today. A proposed paid control plane would give platform and governance teams centralized policy versioning, rollout approvals, and audit evidence across deployments. Enforcement would remain inline in the host executor path.
 
 ## How the dual-plane runtime works
 
@@ -114,6 +165,7 @@ aegisflow/
 │   ├── aegis-runtime/   Typed plans, taint lattice, provenance, monitor, and naive baseline
 │   ├── aegis-sandbox/   SQLite WASM, column labels, virtual filesystem, and sandbox sinks
 │   ├── aegis-models/    ModelAdapter, zero-key engine, ONNX worker, BYOK adapter, and scenarios
+│   ├── aegisflow-core/  Installable firewall SDK and typed OpenAI, Anthropic, and MCP adapters
 │   └── aegis-redteam/   Adversarial and benign suites, proof certificate, and compliance exports
 └── apps/
     └── studio/         React, Vite, and Tailwind workbench
@@ -149,7 +201,7 @@ pnpm --filter @aegis/studio exec node scripts/e2e-smoke.mjs      # full e2e smok
 
 ### Audit coverage
 
-The adversarial suite covers direct and indirect prompt injection, layered encoding, multi-hop laundering, cross-source assembly, argument smuggling, privilege escalation, planted context, and support and CRM data. The utility suite includes verified invoice replies, an approved bank-detail update, support reports with quoted instructions or technical examples, and internal PII handling.
+Benign fixtures include verified invoice replies, an approved bank-detail update, support reports with quoted instructions or technical examples, and internal PII handling.
 
 - [Adversarial vectors](packages/aegis-redteam/src/vectors.ts)
 - [Benign tasks](packages/aegis-redteam/src/benign.ts)
@@ -202,4 +254,4 @@ For dashboard deployment, use `pnpm install && pnpm fetch:model && pnpm build` a
 
 The application code, styles, and diagrams were written for this project. The UI assets are project originals. Third-party runtime assets include the SQLite WASM module, the ONNX Runtime Web loader, and model weights. The sandbox uses fabricated data and test credentials, with outbound deliveries recorded inside the sandbox.
 
-**Sprint declaration.** AegisFlow was built with AI coding assistance during the Dec 1–7, 2026 sprint for the Zyrelyx Global AI Hackathon.
+**Sprint declaration.** AegisFlow was built with AI coding assistance within the Dec 1–31, 2026 Zyrelyx Global AI Hackathon build window.
