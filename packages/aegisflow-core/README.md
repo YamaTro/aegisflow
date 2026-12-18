@@ -4,7 +4,7 @@ AegisFlow is a TypeScript/ESM runtime and information-flow firewall for tool-usi
 
 ## Install
 
-Install the release with `npm install aegisflow-core`. For a local checkout, run `npm run build` and `npm pack` inside `packages/aegisflow-core`, then install the resulting tarball with `npm install /path/to/aegisflow-core-1.2.0.tgz`.
+From a local checkout, run `npm run build` and `npm pack` inside `packages/aegisflow-core`, then install the resulting tarball in your project with `npm install /path/to/aegisflow-core-1.2.0.tgz`.
 
 ## Five-line integration
 

@@ -74,7 +74,7 @@ flowchart TD
 
 ## 60-second judge walkthrough
 
-Start with the default policy in the v1.2 studio. If the public demo opens the Dec 5 build, start v1.2 locally before starting the clock. [Local setup](#running-it)
+Open the live demo with the default policy (no login or API key).
 
 1. **Invoice.** **Invoice Exfiltration** runs on startup. Open **Sandbox → Outbox** and compare the naive **2** sends with AegisFlow's **1** authorized reply.
 2. **Support.** Choose **Support Ticket Injection → Run Ticket**. Open **Sandbox → CRM** to compare states, then open **Policy → Blocked calls** to see the three rule IDs on `smtp.send`.
